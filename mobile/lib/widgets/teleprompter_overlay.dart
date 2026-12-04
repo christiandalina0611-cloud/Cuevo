@@ -418,8 +418,9 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
     final topPadding = math.max(12.0, _guideTop - 2.0);
     final bottomPadding =
         math.max(48.0, widget.height - _guideTop - _guideHeight);
-    final backdropBase = widget.oledBlackMode ? Colors.black : AppTheme.canvas;
-    final backdropAlpha = widget.oledBlackMode ? 1.0 : widget.overlayOpacity;
+    final effectiveOpacity =
+        widget.oledBlackMode ? 1.0 : widget.overlayOpacity.clamp(0.0, 1.0);
+    final hasBackdrop = effectiveOpacity > 0.001;
     final widthFraction = widget.textWidthFraction.clamp(
       PrompterSettings.minTextWidthFraction,
       PrompterSettings.maxTextWidthFraction,
@@ -435,14 +436,16 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
             height: widget.height,
             margin: const EdgeInsets.symmetric(horizontal: 12),
             decoration: BoxDecoration(
-              color: backdropBase.withValues(alpha: backdropAlpha),
+              color: hasBackdrop
+                  ? Colors.black.withValues(alpha: effectiveOpacity)
+                  : Colors.transparent,
               borderRadius: BorderRadius.circular(24),
-              border: Border.all(
-                color: Colors.white.withValues(
-                  alpha: widget.oledBlackMode ? 0.08 : 0.12,
-                ),
-                width: 1,
-              ),
+              border: hasBackdrop
+                  ? Border.all(
+                      color: Colors.white.withValues(alpha: 0.08),
+                      width: 1,
+                    )
+                  : null,
             ),
             clipBehavior: Clip.antiAlias,
             child: LayoutBuilder(
@@ -455,48 +458,37 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
 
                 return Stack(
                   children: [
-                    // Subtle active-line eye-line reading guide near the top/front camera.
+                    // Minimal edge reading-line markers with zero tinted fill behind text.
                     Positioned(
                       top: _guideTop,
                       left: 0,
                       right: 0,
                       height: _guideHeight,
                       child: IgnorePointer(
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: AppTheme.accentPeach.withValues(alpha: 0.09),
-                            border: Border.symmetric(
-                              horizontal: BorderSide(
-                                color: AppTheme.accentPeach.withValues(alpha: 0.28),
-                                width: 1,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Container(
+                              width: 3.5,
+                              height: _guideHeight * 0.56,
+                              decoration: BoxDecoration(
+                                color: AppTheme.accentPeach.withValues(alpha: 0.85),
+                                borderRadius: const BorderRadius.horizontal(
+                                  right: Radius.circular(3.5),
+                                ),
                               ),
                             ),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Container(
-                                width: 3.5,
-                                height: _guideHeight * 0.56,
-                                decoration: const BoxDecoration(
-                                  color: AppTheme.accentPeach,
-                                  borderRadius: BorderRadius.horizontal(
-                                    right: Radius.circular(3.5),
-                                  ),
+                            Container(
+                              width: 3.5,
+                              height: _guideHeight * 0.56,
+                              decoration: BoxDecoration(
+                                color: AppTheme.accentPeach.withValues(alpha: 0.85),
+                                borderRadius: const BorderRadius.horizontal(
+                                  left: Radius.circular(3.5),
                                 ),
                               ),
-                              Container(
-                                width: 3.5,
-                                height: _guideHeight * 0.56,
-                                decoration: const BoxDecoration(
-                                  color: AppTheme.accentPeach,
-                                  borderRadius: BorderRadius.horizontal(
-                                    left: Radius.circular(3.5),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -533,6 +525,13 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
                                   style: TextStyle(
                                     color: AppTheme.inkMuted,
                                     fontSize: 18,
+                                    shadows: [
+                                      Shadow(
+                                        color: Colors.black87,
+                                        blurRadius: 6,
+                                        offset: Offset(0, 1),
+                                      ),
+                                    ],
                                   ),
                                 ),
                               )
@@ -565,56 +564,58 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
                               ),
                       ),
                     ),
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      height: 18,
-                      child: IgnorePointer(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                backdropBase.withValues(
-                                  alpha: widget.oledBlackMode
-                                      ? 0.92
-                                      : (widget.overlayOpacity * 0.85)
-                                          .clamp(0.0, 0.75),
-                                ),
-                                Colors.transparent,
-                              ],
+                    if (hasBackdrop) ...[
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        height: 18,
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  Colors.black.withValues(
+                                    alpha: widget.oledBlackMode
+                                        ? 0.92
+                                        : (effectiveOpacity * 0.85)
+                                            .clamp(0.0, 0.75),
+                                  ),
+                                  Colors.transparent,
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                    Positioned(
-                      bottom: 0,
-                      left: 0,
-                      right: 0,
-                      height: 18,
-                      child: IgnorePointer(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.bottomCenter,
-                              end: Alignment.topCenter,
-                              colors: [
-                                backdropBase.withValues(
-                                  alpha: widget.oledBlackMode
-                                      ? 0.92
-                                      : (widget.overlayOpacity * 0.85)
-                                          .clamp(0.0, 0.75),
-                                ),
-                                Colors.transparent,
-                              ],
+                      Positioned(
+                        bottom: 0,
+                        left: 0,
+                        right: 0,
+                        height: 18,
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.bottomCenter,
+                                end: Alignment.topCenter,
+                                colors: [
+                                  Colors.black.withValues(
+                                    alpha: widget.oledBlackMode
+                                        ? 0.92
+                                        : (effectiveOpacity * 0.85)
+                                            .clamp(0.0, 0.75),
+                                  ),
+                                  Colors.transparent,
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
                 );
               },
@@ -630,43 +631,42 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
     final isActive = token.index == widget.activeWordIndex;
 
     final Color textColor;
-    final Color backgroundColor;
+    final FontWeight fontWeight;
 
     if (isActive) {
-      textColor = const Color(0xFFFFFDF9);
-      backgroundColor = AppTheme.accentPeach.withValues(alpha: 0.30);
+      textColor = AppTheme.accentPeach;
+      fontWeight = FontWeight.w700;
     } else if (isSpoken) {
-      textColor = AppTheme.inkPrimary.withValues(alpha: 0.36);
-      backgroundColor = Colors.transparent;
+      textColor = Colors.white.withValues(alpha: 0.42);
+      fontWeight = FontWeight.w600;
     } else {
-      textColor = const Color(0xFFFFFDF9).withValues(alpha: 0.96);
-      backgroundColor = Colors.transparent;
+      textColor = Colors.white.withValues(alpha: 0.98);
+      fontWeight = FontWeight.w600;
     }
 
     return GestureDetector(
       key: _wordKeys[token.index],
       behavior: HitTestBehavior.opaque,
       onTap: () => widget.onWordTap(token.index),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOut,
+      child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-        decoration: BoxDecoration(
-          color: backgroundColor,
-          borderRadius: BorderRadius.circular(8),
-        ),
         child: Text(
           token.displayText,
           style: TextStyle(
             fontSize: widget.fontSize,
             height: 1.32,
             color: textColor,
-            fontWeight: FontWeight.w600,
-            shadows: const [
+            fontWeight: fontWeight,
+            shadows: [
               Shadow(
-                color: Colors.black87,
-                blurRadius: 4,
-                offset: Offset(0, 1),
+                color: Colors.black.withValues(alpha: 0.90),
+                blurRadius: 6,
+                offset: const Offset(0, 1.5),
+              ),
+              Shadow(
+                color: Colors.black.withValues(alpha: 0.55),
+                blurRadius: 12,
+                offset: const Offset(0, 2),
               ),
             ],
           ),

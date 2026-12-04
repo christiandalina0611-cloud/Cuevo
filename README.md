@@ -19,20 +19,26 @@
 
 ## Quick Start (Local)
 
-### 1. Windows (Recommended one-click launcher)
+### 1. Windows Installer (`Cuevo-Setup.exe`) — Zero Setup Required
+Download **`Cuevo-Windows-Setup-EXE`** from [GitHub Actions](https://github.com/christiandalina0611-cloud/Cuevo/actions) and run `Cuevo-Setup.exe`.
+- No Python or Node.js required.
+- Opens Cuevo as a standalone desktop window with a system tray icon (`Open Cuevo` / `Quit Cuevo`).
+- Stores settings, SQLite history, and downloaded Whisper models safely in `%LOCALAPPDATA%\Cuevo`.
+
+### 2. Windows From Source (`start_cuevo.bat`)
 Double-click `start_cuevo.bat` (or run from Command Prompt):
 ```bat
 start_cuevo.bat
 ```
 It creates `backend/.venv`, installs Windows loopback & Whisper dependencies (`backend/requirements-windows.txt`), builds `desktop/dist` if needed, starts the FastAPI hub on port `8765`, and opens `http://localhost:8765`.
 
-### 2. macOS / Linux
+### 3. macOS / Linux
 Install [BlackHole 2ch](https://existential.audio/blackhole/) on macOS if you want headphone-safe system loopback audio, then run:
 ```bash
 ./start_cuevo.sh
 ```
 
-### 3. Development Mode (Two Terminals)
+### 4. Development Mode (Two Terminals)
 **Terminal 1 — Backend:**
 ```bash
 cd backend
@@ -70,12 +76,13 @@ Open `http://localhost:5173`.
 2. Click **Pair Phone** in Cuevo Desktop to display the QR code, LAN IP, and 4-digit PIN.
 3. Open Cuevo (`VoicePrompter`) on your phone → tap **Pair PC** → scan the QR code (or enter IP + PIN).
 4. Tap **Live Mode** (or open any Studio script) to stream live AI answers or pushed scripts directly into the voice-tracking teleprompter.
-5. Tap the **OLED** toolbar pill or open **Tune** (`🎛️`) to enable **OLED Pure Black (`#000000`)** and adjust **Lens Zone** (`Left` / `Center` / `Right`) and **Width** (`55%–100%`).
+5. Tap the **OLED** toolbar pill or open **Tune** to enable **OLED Pure Black (`#000000`)** and adjust **Lens Zone** (`Left` / `Center` / `Right`), **Width** (`55%–100%`), or optional **Backdrop** opacity (`0%` clear by default).
 
 ---
 
-## Mobile Builds (Android APK & Unsigned iOS IPA)
+## Automated Release Artifacts (GitHub Actions)
 
-GitHub Actions (`.github/workflows/build.yml`) runs on every push to `main` inside `working-directory: mobile` and uploads:
+GitHub Actions (`.github/workflows/build.yml`) runs on every push to `main` and uploads:
+- `Cuevo-Windows-Setup-EXE` (`Cuevo-Setup.exe`)
 - `Cuevo-Android-APK` (`app-release.apk`)
 - `Cuevo-iOS-Unsigned-IPA` (`Cuevo-unsigned.ipa`)

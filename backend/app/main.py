@@ -24,7 +24,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.audio.capture import AudioCaptureManager
 from app.audio.vad import EnergyVAD
-from app.config import DEFAULT_DATA_DIR, REPO_ROOT, SettingsStore
+from app.config import DEFAULT_DATA_DIR, SettingsStore, get_desktop_dist_dir
 from app.hotkeys.manager import HotkeyManager
 from app.llm.generator import LLMGenerator
 from app.llm.prompts import build_messages, sanitize_for_teleprompter
@@ -772,7 +772,7 @@ def create_app(service: Optional[CuevoService] = None) -> FastAPI:
             )
 
     # --- Optional Built Desktop SPA Static Serving ---
-    desktop_dist = REPO_ROOT / "desktop" / "dist"
+    desktop_dist = get_desktop_dist_dir()
     if desktop_dist.exists():
         assets_dir = desktop_dist / "assets"
         if assets_dir.exists():
@@ -780,8 +780,15 @@ def create_app(service: Optional[CuevoService] = None) -> FastAPI:
 
         @app.get("/{full_path:path}")
         async def serve_spa(full_path: str):
-            target = desktop_dist / full_path
-            if full_path and target.exists() and target.is_file():
+            clean = full_path.lstrip("/")
+            if clean.startswith("api/") or clean == "api" or clean.startswith("ws/") or clean == "ws":
+                raise HTTPException(status_code=404, detail="Not found")
+            target = (desktop_dist / clean).resolve()
+            try:
+                target.relative_to(desktop_dist.resolve())
+            except ValueError as exc:
+                raise HTTPException(status_code=404, detail="Not found") from exc
+            if clean and target.exists() and target.is_file():
                 return FileResponse(str(target))
             return FileResponse(str(desktop_dist / "index.html"))
 

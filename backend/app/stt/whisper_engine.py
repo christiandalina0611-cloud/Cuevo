@@ -8,6 +8,7 @@ from typing import Optional
 import numpy as np
 
 from app.audio.vad import EnergyVAD
+from app.config import get_whisper_cache_dir
 from app.stt.base import STTEngine, TranscriptCallback, TranscriptEvent
 
 logger = logging.getLogger(__name__)
@@ -59,16 +60,19 @@ class FasterWhisperEngine(STTEngine):
             return self._model
         from faster_whisper import WhisperModel
         device, compute_type = self._resolve_device_and_compute()
+        download_root = str(get_whisper_cache_dir())
         logger.info(
-            "Loading faster-whisper model=%s device=%s compute_type=%s",
+            "Loading faster-whisper model=%s device=%s compute_type=%s cache=%s",
             self.model_size,
             device,
             compute_type,
+            download_root,
         )
         self._model = WhisperModel(
             self.model_size,
             device=device,
             compute_type=compute_type,
+            download_root=download_root,
         )
         return self._model
 

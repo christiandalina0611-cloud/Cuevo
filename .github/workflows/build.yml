@@ -54,7 +54,7 @@ jobs:
 
   build-ios:
     name: Build Unsigned iOS IPA
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     defaults:
       run:
         working-directory: mobile
@@ -87,4 +87,63 @@ jobs:
         with:
           name: Cuevo-iOS-Unsigned-IPA
           path: mobile/Cuevo-unsigned.ipa
+          if-no-files-found: error
+
+  build-windows-exe:
+    name: Build Windows Setup EXE
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: 'desktop/package-lock.json'
+
+      - name: Build desktop React UI
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run build
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'backend/requirements*.txt'
+
+      - name: Install Windows backend dependencies & PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements-windows.txt pyinstaller
+
+      - name: Run backend pytest suite
+        working-directory: backend
+        run: pytest -v
+
+      - name: Bundle Cuevo with PyInstaller
+        run: pyinstaller --clean --noconfirm --distpath dist --workpath build/pyinstaller installer/windows/cuevo.spec
+
+      - name: Compile Cuevo-Setup.exe with Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+          if (-not $iscc) {
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup compiler (ISCC.exe) not found."
+          }
+          & $iscc "installer\windows\cuevo.iss"
+
+      - name: Upload Windows Setup EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cuevo-Windows-Setup-EXE
+          path: installer/windows/dist/Cuevo-Setup.exe
           if-no-files-found: error

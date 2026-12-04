@@ -64,20 +64,26 @@ void main() {
   });
 
   group('PrompterSettings OLED and LensAlignZone persistence', () {
-    test('round-trips new settings and preserves backward-compatible defaults', () {
+    test('defaults overlayOpacity to 0.0 and round-trips new settings', () {
+      const defaults = PrompterSettings();
+      expect(defaults.overlayOpacity, 0.0);
+
       final legacy = PrompterSettings.fromJson(<String, dynamic>{
         'fontSize': 30,
       });
+      expect(legacy.overlayOpacity, 0.0);
       expect(legacy.oledBlackMode, isFalse);
       expect(legacy.lensAlignZone, LensAlignZone.topCenter);
       expect(legacy.textWidthFraction, 1.0);
 
       const updated = PrompterSettings(
+        overlayOpacity: 0.45,
         oledBlackMode: true,
         lensAlignZone: LensAlignZone.topRight,
         textWidthFraction: 0.72,
       );
       final restored = PrompterSettings.fromJson(updated.toJson());
+      expect(restored.overlayOpacity, closeTo(0.45, 0.001));
       expect(restored.oledBlackMode, isTrue);
       expect(restored.lensAlignZone, LensAlignZone.topRight);
       expect(restored.textWidthFraction, closeTo(0.72, 0.001));
@@ -85,7 +91,7 @@ void main() {
   });
 
   group('TeleprompterOverlay OLED & streaming widget behavior', () {
-    testWidgets('renders OLED black mode and preserves scroll on prefix append',
+    testWidgets('renders transparent default backdrop and OLED black mode without brown pills',
         (WidgetTester tester) async {
       final scrollController = ScrollController();
       addTearDown(scrollController.dispose);
@@ -94,6 +100,7 @@ void main() {
         'One two three four five six seven eight nine ten.',
       );
 
+      // Default transparent 0% scrim
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
@@ -101,11 +108,11 @@ void main() {
               tokens: initialEngine.tokens,
               activeWordIndex: 2,
               fontSize: 28,
-              overlayOpacity: 0.55,
+              overlayOpacity: 0.0,
               mirrorText: false,
               scrollController: scrollController,
               onWordTap: (_) {},
-              oledBlackMode: true,
+              oledBlackMode: false,
               lensAlignZone: LensAlignZone.topLeft,
               textWidthFraction: 0.80,
             ),
@@ -114,8 +121,19 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('One'), findsOneWidget);
+      final transparentContainer = tester.widget<Container>(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Container &&
+              w.decoration is BoxDecoration &&
+              (w.decoration as BoxDecoration).borderRadius ==
+                  BorderRadius.circular(24),
+        ),
+      );
+      final transparentDeco = transparentContainer.decoration as BoxDecoration;
+      expect(transparentDeco.color, Colors.transparent);
 
+      // OLED Pure Black mode + streaming append
       initialEngine.updateStreamingScript(
         'One two three four five six seven eight nine ten eleven twelve.',
       );
@@ -127,7 +145,7 @@ void main() {
               tokens: initialEngine.tokens,
               activeWordIndex: 2,
               fontSize: 28,
-              overlayOpacity: 0.55,
+              overlayOpacity: 0.0,
               mirrorText: false,
               scrollController: scrollController,
               onWordTap: (_) {},
@@ -141,6 +159,17 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('twelve.'), findsOneWidget);
+      final oledContainer = tester.widget<Container>(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Container &&
+              w.decoration is BoxDecoration &&
+              (w.decoration as BoxDecoration).borderRadius ==
+                  BorderRadius.circular(24),
+        ),
+      );
+      final oledDeco = oledContainer.decoration as BoxDecoration;
+      expect(oledDeco.color, Colors.black);
     });
   });
 }

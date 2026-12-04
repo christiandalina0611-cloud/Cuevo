@@ -93,7 +93,7 @@ class PrompterSettings {
 
   const PrompterSettings({
     this.fontSize = 28.0,
-    this.overlayOpacity = 0.55,
+    this.overlayOpacity = 0.0,
     this.mirrorText = false,
     this.countdownEnabled = true,
     this.videoQuality = VideoQuality.fullHd1080,
@@ -153,7 +153,7 @@ class PrompterSettings {
 
   factory PrompterSettings.fromJson(Map<String, dynamic> json) {
     final rawFontSize = (json['fontSize'] as num?)?.toDouble() ?? 28.0;
-    final rawOpacity = (json['overlayOpacity'] as num?)?.toDouble() ?? 0.55;
+    final rawOpacity = (json['overlayOpacity'] as num?)?.toDouble() ?? 0.0;
     final rawWpm = (json['manualWpm'] as num?)?.toDouble() ?? 140.0;
     final rawWidth = (json['textWidthFraction'] as num?)?.toDouble() ?? 1.0;
 

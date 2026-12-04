@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import sys
 import threading
 
 from dotenv import load_dotenv
@@ -10,12 +11,56 @@ from dotenv import load_dotenv
 from app.models import AppSettings, AppSettingsUpdate, PublicSettingsView
 
 
+def is_frozen() -> bool:
+    return bool(getattr(sys, "frozen", False))
+
+
+def get_bundle_root() -> Path:
+    if is_frozen() and hasattr(sys, "_MEIPASS"):
+        return Path(getattr(sys, "_MEIPASS"))
+    return Path(__file__).resolve().parent.parent.parent
+
+
+def get_data_dir() -> Path:
+    override = os.getenv("CUEVO_DATA_DIR", "").strip()
+    if override:
+        return Path(override)
+    if is_frozen():
+        if sys.platform == "win32":
+            base = Path(os.getenv("LOCALAPPDATA") or (Path.home() / "AppData" / "Local"))
+        elif sys.platform == "darwin":
+            base = Path.home() / "Library" / "Application Support"
+        else:
+            base = Path(os.getenv("XDG_DATA_HOME") or (Path.home() / ".local" / "share"))
+        return base / "Cuevo"
+    return Path(__file__).resolve().parent.parent / "data"
+
+
+def get_whisper_cache_dir() -> Path:
+    cache_dir = get_data_dir() / "models" / "whisper"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return cache_dir
+
+
+def get_desktop_dist_dir() -> Path:
+    if is_frozen():
+        return get_bundle_root() / "desktop_dist"
+    return get_bundle_root() / "desktop" / "dist"
+
+
+def get_icon_path() -> Path:
+    if is_frozen():
+        return get_bundle_root() / "cuevo.ico"
+    return get_bundle_root() / "assets" / "icons" / "cuevo.ico"
+
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 REPO_ROOT = BACKEND_DIR.parent
-DEFAULT_DATA_DIR = BACKEND_DIR / "data"
+DEFAULT_DATA_DIR = get_data_dir()
 DEFAULT_SETTINGS_PATH = DEFAULT_DATA_DIR / "settings.json"
 DEFAULT_DB_PATH = DEFAULT_DATA_DIR / "cuevo.db"
 
+load_dotenv(DEFAULT_DATA_DIR / ".env")
 load_dotenv(BACKEND_DIR / ".env")
 load_dotenv(REPO_ROOT / ".env")
 

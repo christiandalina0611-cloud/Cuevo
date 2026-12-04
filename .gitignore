@@ -59,3 +59,8 @@ Thumbs.db
 *.swp
 .idea/
 *.iml
+
+# Packaging & Installer Outputs
+/dist/
+/build/
+installer/windows/dist/
