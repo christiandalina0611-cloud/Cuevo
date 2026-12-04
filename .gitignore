@@ -1,0 +1,61 @@
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets.json
+
+# User Data, Resumes/JDs, SQLite DBs & Logs
+backend/data/
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+resumes/
+jds/
+sessions/
+*.log
+logs/
+*.pdf
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / Desktop
+desktop/node_modules/
+desktop/dist/
+desktop/.vite/
+*.tsbuildinfo
+
+# Flutter / Mobile Build Artifacts
+mobile/.dart_tool/
+mobile/build/
+mobile/.flutter-plugins-dependencies
+mobile/.pub-cache/
+mobile/.pub/
+mobile/ios/Pods/
+mobile/ios/Flutter/.last_build_id
+mobile/Payload/
+mobile/*.ipa
+mobile/android/.gradle/
+mobile/android/local.properties
+mobile/android/app/debug
+mobile/android/app/profile
+mobile/android/app/release
+mobile/coverage/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+*.iml

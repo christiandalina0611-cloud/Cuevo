@@ -1,0 +1,4 @@
+-r requirements.txt
+pyaudiowpatch>=0.2.12.6
+faster-whisper>=1.1.0
+pynput>=1.7.7

@@ -1,0 +1,4 @@
+-r requirements.txt
+sounddevice>=0.5.1
+faster-whisper>=1.1.0
+pynput>=1.7.7

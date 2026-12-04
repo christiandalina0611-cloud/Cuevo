@@ -1,0 +1,44 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    background-color: #141214;
+    color: #f7f3ee;
+    font-family: 'Plus Jakarta Sans', Inter, system-ui, -apple-system, sans-serif;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(247, 178, 139, 0.4);
+  }
+}
+
+.cuevo-card {
+  @apply rounded-[24px] bg-[#1E1B1E] border border-white/[0.08];
+}
+
+.cuevo-pill {
+  @apply rounded-full bg-[#282328] border border-white/[0.08];
+}
+
+.cuevo-input {
+  @apply w-full rounded-[16px] bg-[#282328] border border-white/[0.08] px-3.5 py-2.5 text-sm text-[#F7F3EE] placeholder:text-[#A99FA6]/50 focus:outline-none focus:border-[#F7B28B]/50 transition-colors;
+}

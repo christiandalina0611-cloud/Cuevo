@@ -1,0 +1,459 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+
+import '../services/cuevo_sync_service.dart';
+import '../theme/app_theme.dart';
+
+class PairPcScreen extends StatefulWidget {
+  final CuevoSyncService syncService;
+  final VoidCallback? onOpenLiveStudio;
+
+  const PairPcScreen({
+    super.key,
+    required this.syncService,
+    this.onOpenLiveStudio,
+  });
+
+  @override
+  State<PairPcScreen> createState() => _PairPcScreenState();
+}
+
+class _PairPcScreenState extends State<PairPcScreen> {
+  final TextEditingController _hostController = TextEditingController();
+  final TextEditingController _portController = TextEditingController(text: '8765');
+  final TextEditingController _pinController = TextEditingController();
+
+  bool _scanTab = true;
+  bool _handledScan = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final cfg = widget.syncService.config;
+    if (cfg.host.isNotEmpty) {
+      _hostController.text = cfg.host;
+      _portController.text = cfg.port.toString();
+      _pinController.text = cfg.pin;
+    }
+    widget.syncService.addListener(_onSyncChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.syncService.removeListener(_onSyncChanged);
+    _hostController.dispose();
+    _portController.dispose();
+    _pinController.dispose();
+    super.dispose();
+  }
+
+  void _onSyncChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  Future<void> _connectManual() async {
+    final host = _hostController.text.trim();
+    final port = int.tryParse(_portController.text.trim()) ?? 8765;
+    final pin = _pinController.text.trim();
+
+    await widget.syncService.connect(
+      host: host,
+      port: port,
+      pin: pin,
+    );
+  }
+
+  Future<void> _onBarcodeDetected(BarcodeCapture capture) async {
+    if (_handledScan) {
+      return;
+    }
+    for (final barcode in capture.barcodes) {
+      final raw = barcode.rawValue;
+      if (raw == null) {
+        continue;
+      }
+      final parsed = CuevoQrPayload.tryParse(raw);
+      if (parsed != null) {
+        _handledScan = true;
+        _hostController.text = parsed.host;
+        _portController.text = parsed.port.toString();
+        _pinController.text = parsed.pin;
+        await widget.syncService.connect(
+          host: parsed.host,
+          port: parsed.port,
+          pin: parsed.pin,
+        );
+        if (mounted) {
+          setState(() {
+            _scanTab = false;
+          });
+        }
+        break;
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.syncService.state;
+    final error = widget.syncService.lastError;
+    final isConnected = state == CuevoConnectionState.connected;
+
+    return Scaffold(
+      appBar: AppBar(
+        leadingWidth: 58,
+        leading: Padding(
+          padding: const EdgeInsets.only(left: 14),
+          child: Center(
+            child: Material(
+              color: AppTheme.surfaceElevated,
+              shape: const CircleBorder(
+                side: BorderSide(color: AppTheme.hairline),
+              ),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => Navigator.of(context).pop(),
+                child: const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Icon(
+                    Icons.arrow_back_ios_new_rounded,
+                    size: 16,
+                    color: AppTheme.inkPrimary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        title: const Text(
+          'Pair with Cuevo PC',
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.2,
+          ),
+        ),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 14),
+            child: Center(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceElevated,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: isConnected
+                        ? AppTheme.accentMint.withValues(alpha: 0.45)
+                        : AppTheme.hairline,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: isConnected
+                            ? AppTheme.accentMint
+                            : (state == CuevoConnectionState.disconnected
+                                ? AppTheme.inkMuted
+                                : AppTheme.accentPeach),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      state.label,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.inkPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 28),
+          children: [
+            // Mode Switcher
+            Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: AppTheme.surface,
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: AppTheme.hairline),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _PairModePill(
+                      label: 'Scan QR Code',
+                      icon: Icons.qr_code_scanner_rounded,
+                      selected: _scanTab,
+                      onTap: () {
+                        setState(() {
+                          _handledScan = false;
+                          _scanTab = true;
+                        });
+                      },
+                    ),
+                  ),
+                  Expanded(
+                    child: _PairModePill(
+                      label: 'Manual IP + PIN',
+                      icon: Icons.lan_rounded,
+                      selected: !_scanTab,
+                      onTap: () => setState(() => _scanTab = false),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+
+            if (_scanTab)
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(20),
+                        child: SizedBox(
+                          height: 270,
+                          width: double.infinity,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              MobileScanner(
+                                onDetect: _onBarcodeDetected,
+                              ),
+                              Center(
+                                child: Container(
+                                  width: 190,
+                                  height: 190,
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(
+                                      color: AppTheme.accentPeach,
+                                      width: 2.5,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      const Text(
+                        'Point at the QR code in Cuevo Desktop → Pair Phone',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AppTheme.inkMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'Connect over local Wi-Fi',
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.inkPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            flex: 3,
+                            child: TextField(
+                              controller: _hostController,
+                              keyboardType: TextInputType.url,
+                              decoration: _fieldDecoration('PC LAN IP (e.g. 192.168.1.42)'),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            flex: 1,
+                            child: TextField(
+                              controller: _portController,
+                              keyboardType: TextInputType.number,
+                              decoration: _fieldDecoration('Port'),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _pinController,
+                        keyboardType: TextInputType.number,
+                        maxLength: 4,
+                        decoration: _fieldDecoration('4-digit PIN'),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: FilledButton(
+                              onPressed: _connectManual,
+                              style: FilledButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(vertical: 14),
+                              ),
+                              child: Text(
+                                isConnected ? 'Reconnect' : 'Pair & Connect',
+                              ),
+                            ),
+                          ),
+                          if (state != CuevoConnectionState.disconnected) ...[
+                            const SizedBox(width: 10),
+                            OutlinedButton(
+                              onPressed: widget.syncService.disconnect,
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 14,
+                                ),
+                              ),
+                              child: const Text('Disconnect'),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+            if (error != null) ...[
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF2A1E16),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: AppTheme.recordCoral.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Text(
+                  error,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AppTheme.inkPrimary,
+                  ),
+                ),
+              ),
+            ],
+
+            if (isConnected) ...[
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  widget.onOpenLiveStudio?.call();
+                },
+                style: FilledButton.styleFrom(
+                  backgroundColor: AppTheme.accentMint,
+                  foregroundColor: AppTheme.accentOnPeach,
+                  padding: const EdgeInsets.symmetric(vertical: 15),
+                ),
+                icon: const Icon(Icons.play_arrow_rounded),
+                label: const Text('Open Live Teleprompter'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  InputDecoration _fieldDecoration(String label) {
+    return InputDecoration(
+      labelText: label,
+      labelStyle: const TextStyle(color: AppTheme.inkMuted, fontSize: 13),
+      filled: true,
+      fillColor: AppTheme.surfaceElevated,
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: AppTheme.hairline),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: AppTheme.hairline),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: AppTheme.accentPeach),
+      ),
+    );
+  }
+}
+
+class _PairModePill extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _PairModePill({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? AppTheme.accentPeach : Colors.transparent,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 16,
+              color: selected ? AppTheme.accentOnPeach : AppTheme.inkMuted,
+            ),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                color: selected ? AppTheme.accentOnPeach : AppTheme.inkMuted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
