@@ -65,15 +65,25 @@ class VoiceScrollEngine {
 
   List<ScriptToken> _tokens;
   final int lookaheadWindow;
+  final DateTime Function() _clock;
 
   int _currentIndex = 0;
   int _consumedSpokenCount = 0;
   List<String> _lastTranscriptWords = <String>[];
 
+  // Adaptive speaking-pace tracking for subtle scroll prediction between STT ticks.
+  final List<({DateTime at, int words})> _recentAdvances =
+      <({DateTime at, int words})>[];
+  DateTime? _lastAdvanceAt;
+  DateTime? _lastSpeechActivityAt;
+  double _estimatedWps = 0.0;
+
   VoiceScrollEngine(
     String script, {
-    int lookaheadWindow = 8,
-  })  : lookaheadWindow = lookaheadWindow.clamp(6, 10),
+    int lookaheadWindow = 12,
+    DateTime Function()? clock,
+  })  : lookaheadWindow = lookaheadWindow.clamp(6, 16),
+        _clock = clock ?? DateTime.now,
         _tokens = tokenize(script) {
     _skipNonMatchableFromCurrent();
   }
@@ -83,6 +93,8 @@ class VoiceScrollEngine {
   int get currentIndex => _currentIndex;
 
   bool get isComplete => _currentIndex >= _tokens.length;
+
+  double get estimatedWordsPerSecond => _estimatedWps;
 
   int get totalMatchableWords =>
       _tokens.where((token) => token.isMatchable).length;
@@ -207,7 +219,11 @@ class VoiceScrollEngine {
     return previous[b.length];
   }
 
-  static double wordSimilarity(String spoken, String target) {
+  static double wordSimilarity(
+    String spoken,
+    String target, {
+    bool isLivePartial = false,
+  }) {
     if (spoken.isEmpty || target.isEmpty) {
       return 0.0;
     }
@@ -220,6 +236,15 @@ class VoiceScrollEngine {
 
     if (minLen <= 2) {
       return 0.0;
+    }
+
+    // Early partial/syllable prefix locking for distinctive words.
+    if (isLivePartial &&
+        spoken.length >= 4 &&
+        target.length >= 5 &&
+        !_commonStopwords.contains(target) &&
+        target.startsWith(spoken)) {
+      return 0.88;
     }
 
     if (minLen >= 3 &&
@@ -249,6 +274,7 @@ class VoiceScrollEngine {
       return _currentIndex;
     }
 
+    final now = _clock();
     final windowFillersAllowed = _fillersInCurrentWindow();
     final spokenWords = recognizedText
         .trim()
@@ -281,10 +307,11 @@ class VoiceScrollEngine {
     }
 
     var startIdx = _consumedSpokenCount;
-    if (spokenWords.length - startIdx > 6) {
-      startIdx = spokenWords.length - 6;
+    if (spokenWords.length - startIdx > 10) {
+      startIdx = spokenWords.length - 10;
     }
 
+    final previousIndex = _currentIndex;
     var cursor = _currentIndex;
     var lastMatchedSpokenIdx = -1;
 
@@ -294,6 +321,7 @@ class VoiceScrollEngine {
       }
 
       final spoken = spokenWords[k];
+      final isTrailingPartial = !isFinal && k == spokenWords.length - 1;
       final maxLookaheadIndex =
           math.min(tokens.length - 1, cursor + lookaheadWindow);
 
@@ -305,7 +333,13 @@ class VoiceScrollEngine {
           continue;
         }
 
-        final score = wordSimilarity(spoken, token.normalized);
+        final allowLivePrefix = isTrailingPartial &&
+            _isUniquePrefixInWindow(spoken, j, cursor, maxLookaheadIndex);
+        final score = wordSimilarity(
+          spoken,
+          token.normalized,
+          isLivePartial: allowLivePrefix,
+        );
         if (score < 0.75) {
           continue;
         }
@@ -350,10 +384,19 @@ class VoiceScrollEngine {
 
     _currentIndex = cursor;
 
+    final advancedMatchable = _matchableDistance(previousIndex, _currentIndex);
+    if (advancedMatchable > 0) {
+      _recordPaceSample(now, advancedMatchable);
+      _lastAdvanceAt = now;
+      _lastSpeechActivityAt = now;
+    } else if (!_wordsEqual(spokenWords, _lastTranscriptWords)) {
+      _lastSpeechActivityAt = now;
+    }
+
     if (lastMatchedSpokenIdx >= 0) {
       _consumedSpokenCount = lastMatchedSpokenIdx + 1;
-    } else if (spokenWords.length - _consumedSpokenCount > 6) {
-      _consumedSpokenCount = spokenWords.length - 6;
+    } else if (spokenWords.length - _consumedSpokenCount > 10) {
+      _consumedSpokenCount = spokenWords.length - 10;
     }
 
     _lastTranscriptWords = spokenWords;
@@ -365,18 +408,123 @@ class VoiceScrollEngine {
     return _currentIndex;
   }
 
+  /// Subtle predicted scroll position ahead of `_currentIndex` (clamped to max 1.8 words)
+  /// derived from recent speaking cadence. Pauses immediately when silent > 650ms.
+  double computePredictedPosition({DateTime? now}) {
+    if (tokens.isEmpty) {
+      return 0.0;
+    }
+    if (isComplete || _currentIndex <= 0 || _estimatedWps <= 0) {
+      return _currentIndex.toDouble();
+    }
+
+    final ts = now ?? _clock();
+    final lastActivity = _lastSpeechActivityAt;
+    final lastAdvance = _lastAdvanceAt;
+    if (lastActivity == null || lastAdvance == null) {
+      return _currentIndex.toDouble();
+    }
+
+    if (ts.difference(lastActivity).inMilliseconds > 650) {
+      return _currentIndex.toDouble();
+    }
+
+    final sinceAdvanceSec = math.max(
+      0.0,
+      ts.difference(lastAdvance).inMicroseconds / 1000000.0,
+    );
+    final leadWords = (sinceAdvanceSec * _estimatedWps * 0.72).clamp(0.0, 1.8);
+    return (_currentIndex + leadWords).clamp(0.0, (tokens.length - 1).toDouble());
+  }
+
+  void _recordPaceSample(DateTime now, int words) {
+    _recentAdvances.add((at: now, words: words));
+    _recentAdvances.removeWhere(
+      (sample) => now.difference(sample.at).inMilliseconds > 4000,
+    );
+    if (_recentAdvances.length > 8) {
+      _recentAdvances.removeRange(0, _recentAdvances.length - 8);
+    }
+
+    if (_recentAdvances.length < 2) {
+      return;
+    }
+
+    final spanMs =
+        now.difference(_recentAdvances.first.at).inMilliseconds;
+    if (spanMs < 180) {
+      return;
+    }
+    // Sum words arrived after the initial sample timestamp.
+    var trailingWords = 0;
+    for (var i = 1; i < _recentAdvances.length; i++) {
+      trailingWords += _recentAdvances[i].words;
+    }
+    if (trailingWords <= 0) {
+      return;
+    }
+    final rawWps = trailingWords / (spanMs / 1000.0);
+    _estimatedWps = rawWps.clamp(1.2, 5.5);
+  }
+
+  bool _isUniquePrefixInWindow(
+    String spoken,
+    int candidateIndex,
+    int windowStart,
+    int windowEnd,
+  ) {
+    if (spoken.length < 4) {
+      return false;
+    }
+    final candidateNorm = tokens[candidateIndex].normalized;
+    if (!candidateNorm.startsWith(spoken) || _commonStopwords.contains(candidateNorm)) {
+      return false;
+    }
+    for (var i = windowStart; i <= windowEnd; i++) {
+      if (i == candidateIndex || !tokens[i].isMatchable) {
+        continue;
+      }
+      if (tokens[i].normalized.startsWith(spoken)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static bool _wordsEqual(List<String> a, List<String> b) {
+    if (a.length != b.length) {
+      return false;
+    }
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   void resetSpeechSession() {
     _consumedSpokenCount = 0;
     _lastTranscriptWords = <String>[];
+    _lastSpeechActivityAt = null;
+  }
+
+  void _clearPaceTracking() {
+    _recentAdvances.clear();
+    _lastAdvanceAt = null;
+    _lastSpeechActivityAt = null;
+    _estimatedWps = 0.0;
   }
 
   void jumpToWord(int index) {
     if (tokens.isEmpty) {
       _currentIndex = 0;
+      _clearPaceTracking();
       return;
     }
     _currentIndex = index.clamp(0, tokens.length);
     _skipNonMatchableFromCurrent();
+    _clearPaceTracking();
     // Ignore words already sitting in the active STT partial buffer so tracking
     // resumes cleanly from the tapped word.
     _consumedSpokenCount = _lastTranscriptWords.length;
@@ -386,6 +534,7 @@ class VoiceScrollEngine {
     _currentIndex = 0;
     _skipNonMatchableFromCurrent();
     resetSpeechSession();
+    _clearPaceTracking();
   }
 
   void _skipNonMatchableFromCurrent() {

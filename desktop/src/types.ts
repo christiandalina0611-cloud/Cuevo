@@ -15,6 +15,27 @@ export interface AudioDeviceInfo {
   channels: number;
 }
 
+export interface NetworkAdapterInfo {
+  ip: string;
+  name: string;
+  is_virtual: boolean;
+  is_default_route: boolean;
+}
+
+export interface WebcamStatus {
+  streaming: boolean;
+  fps: number;
+  frame_count: number;
+  width: number;
+  height: number;
+  rotation: number;
+  mirror: boolean;
+  virtual_cam_enabled: boolean;
+  virtual_cam_active: boolean;
+  virtual_cam_device: string | null;
+  virtual_cam_status: string;
+}
+
 export interface TranscriptItem {
   id: string;
   text: string;
@@ -35,6 +56,7 @@ export interface ActiveAnswer {
 export interface ContextProfile {
   id: string;
   name: string;
+  personal_context: string;
   resume_text: string;
   jd_text: string;
   talking_points: string;
@@ -91,6 +113,7 @@ export interface PairingInfo {
   expires_at: string;
   ws_url: string;
   qr_payload: string;
+  adapters?: NetworkAdapterInfo[];
 }
 
 export interface ServiceStatus {
@@ -108,11 +131,13 @@ export interface ServiceStatus {
   mobile_count: number;
   mode: 'interview' | 'script';
   active_profile_id: string | null;
+  active_profile_name?: string | null;
   active_tone: Tone;
   transcript: TranscriptItem[];
   interim_transcript: TranscriptItem | null;
   active_answer: ActiveAnswer | null;
   active_script: { id?: string; title: string; content: string; timestamp?: string } | null;
+  webcam?: WebcamStatus;
 }
 
 export const TONE_LABELS: Record<Tone, string> = {

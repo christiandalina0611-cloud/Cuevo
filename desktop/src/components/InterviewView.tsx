@@ -19,11 +19,13 @@ import type {
   AnswerFormat,
   ServiceStatus,
   TranscriptItem,
+  WebcamStatus,
 } from '../types';
 import { TONE_LABELS } from '../types';
 
 interface InterviewViewProps {
   status: ServiceStatus | null;
+  webcamStatus: WebcamStatus | null;
   audioLevel: number;
   transcripts: TranscriptItem[];
   interimTranscript: TranscriptItem | null;
@@ -45,6 +47,7 @@ interface InterviewViewProps {
 
 export function InterviewView({
   status,
+  webcamStatus,
   audioLevel,
   transcripts,
   interimTranscript,
@@ -81,6 +84,7 @@ export function InterviewView({
 
   const listening = status?.listening ?? false;
   const autoVad = status?.auto_vad ?? false;
+  const isStreaming = Boolean(webcamStatus?.streaming);
   const toneLabel = status ? TONE_LABELS[status.active_tone] : 'Technical';
   const deviceName =
     status?.active_device?.name ??
@@ -95,18 +99,24 @@ export function InterviewView({
 
   return (
     <div className="mx-auto grid max-w-[1440px] grid-cols-1 gap-5 px-5 py-5 lg:grid-cols-12">
-      {/* LEFT COLUMN: Reserved Webcam Stage + Live Interviewer Transcript */}
+      {/* LEFT COLUMN: Webcam Preview Stage + Live Interviewer Transcript */}
       <div className="flex flex-col gap-5 lg:col-span-5">
-        {/* Reserved Webcam Preview Stage (Phase 2) */}
+        {/* Webcam Preview Stage */}
         <section className="cuevo-card p-4">
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-[#C8B6FF]" />
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  isStreaming ? 'bg-[#A7D7C5]' : 'bg-[#C8B6FF]'
+                }`}
+              />
               <h2 className="text-sm font-bold tracking-[-0.01em] text-[#F7F3EE]">
                 Webcam Preview
               </h2>
               <span className="rounded-full border border-white/[0.08] bg-[#282328] px-2 py-0.5 text-[10.5px] font-semibold text-[#A99FA6]">
-                Phase 2 Ready
+                {isStreaming
+                  ? `${webcamStatus?.fps ?? 0} FPS`
+                  : 'Virtual Cam Standby'}
               </span>
             </div>
 
@@ -124,17 +134,28 @@ export function InterviewView({
             </button>
           </div>
 
-          <div className="flex h-36 flex-col items-center justify-center rounded-[18px] border border-dashed border-white/[0.10] bg-[#141214]/80 px-4 text-center">
-            <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#282328]">
-              <Camera className="h-5 w-5 text-[#A99FA6]" />
+          {isStreaming ? (
+            <div className="overflow-hidden rounded-[18px] border border-white/[0.08] bg-[#141214]">
+              <img
+                src="/api/webcam/stream"
+                alt="Phone webcam feed"
+                className="aspect-video w-full object-contain"
+              />
             </div>
-            <p className="text-xs font-semibold text-[#F7F3EE]">
-              Phone-to-OBS Virtual Camera Stage
-            </p>
-            <p className="mt-1 max-w-xs text-[11.5px] leading-relaxed text-[#A99FA6]">
-              Reserved for Phase 2 WebRTC phone camera feed. Teleprompter sync is active now.
-            </p>
-          </div>
+          ) : (
+            <div className="flex h-36 flex-col items-center justify-center rounded-[18px] border border-dashed border-white/[0.10] bg-[#141214]/80 px-4 text-center">
+              <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#282328]">
+                <Camera className="h-5 w-5 text-[#A99FA6]" />
+              </div>
+              <p className="text-xs font-semibold text-[#F7F3EE]">
+                Phone-to-OBS Virtual Camera Stage
+              </p>
+              <p className="mt-1 max-w-xs text-[11.5px] leading-relaxed text-[#A99FA6]">
+                {webcamStatus?.virtual_cam_status ??
+                  'Enable PC Cam in Cuevo Mobile to stream video here.'}
+              </p>
+            </div>
+          )}
         </section>
 
         {/* Live Interviewer Transcript */}

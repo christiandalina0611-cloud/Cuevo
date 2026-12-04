@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ContextDrawer } from './components/ContextDrawer';
+import { DesktopHubView } from './components/DesktopHubView';
 import { HeaderBar, type DesktopTab } from './components/HeaderBar';
 import { InterviewView } from './components/InterviewView';
 import { PairingModal } from './components/PairingModal';
@@ -11,7 +12,7 @@ import { api } from './lib/api';
 import { TONE_LABELS, type AnswerAction, type AnswerFormat } from './types';
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<DesktopTab>('interview');
+  const [activeTab, setActiveTab] = useState<DesktopTab>('hub');
   const [answerFormat, setAnswerFormat] = useState<AnswerFormat>('cue_cards');
   const [pairingOpen, setPairingOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
@@ -142,6 +143,7 @@ export function App() {
         onTabChange={setActiveTab}
         connected={socket.connected}
         mobileCount={socket.mobileCount}
+        webcamStatus={socket.webcamStatus}
         activeToneLabel={activeToneLabel}
         onOpenPairing={() => setPairingOpen(true)}
         onOpenContext={() => setContextOpen(true)}
@@ -149,9 +151,23 @@ export function App() {
       />
 
       <main>
+        {activeTab === 'hub' && (
+          <DesktopHubView
+            status={socket.status}
+            webcamStatus={socket.webcamStatus}
+            mobileCount={socket.mobileCount}
+            audioLevel={socket.audioLevel}
+            onToggleListen={handleToggleListen}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenCopilotMonitor={() => setActiveTab('interview')}
+            onNotify={showToast}
+          />
+        )}
+
         {activeTab === 'interview' && (
           <InterviewView
             status={socket.status}
+            webcamStatus={socket.webcamStatus}
             audioLevel={socket.audioLevel}
             transcripts={socket.transcripts}
             interimTranscript={socket.interimTranscript}

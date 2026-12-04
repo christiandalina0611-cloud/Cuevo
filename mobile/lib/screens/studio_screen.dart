@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:camera/camera.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:gal/gal.dart';
@@ -12,6 +13,7 @@ import '../models/script_model.dart';
 import '../services/audio_session_service.dart';
 import '../services/cuevo_sync_service.dart';
 import '../services/permission_service.dart';
+import '../services/phone_webcam_streamer.dart';
 import '../services/speech_service.dart';
 import '../services/storage_service.dart';
 import '../services/voice_scroll_engine.dart';
@@ -47,6 +49,7 @@ class _StudioScreenState extends State<StudioScreen>
   late VoiceScrollEngine _engine;
   late SpeechService _speechService;
   late final Ticker _manualScrollTicker;
+  final PhoneWebcamStreamer _webcamStreamer = PhoneWebcamStreamer();
   StreamSubscription<CuevoSyncEvent>? _syncSub;
   String? _activeStreamAnswerId;
 
@@ -58,6 +61,7 @@ class _StudioScreenState extends State<StudioScreen>
   bool _isSwitchingCamera = false;
   bool _isRecording = false;
   bool _isSavingVideo = false;
+  bool _streamWebcamToPc = false;
   bool _isVoiceTrackingActive = false;
   bool _isListeningLive = false;
   bool _isManualScrolling = false;
@@ -86,7 +90,7 @@ class _StudioScreenState extends State<StudioScreen>
             widget.syncService!.hasLiveContent
         ? widget.syncService!.latestContent
         : widget.script.content;
-    _engine = VoiceScrollEngine(initialContent, lookaheadWindow: 8);
+    _engine = VoiceScrollEngine(initialContent, lookaheadWindow: 12);
     _speechService = SpeechService()
       ..onWords = _handleRecognizedWords
       ..onSessionRestarted = _handleSpeechSessionRestarted
@@ -97,6 +101,7 @@ class _StudioScreenState extends State<StudioScreen>
     _manualScrollTicker = createTicker(_onManualScrollTick);
     _syncSub = widget.syncService?.events.listen(_handleSyncEvent);
     widget.syncService?.addListener(_onSyncStateChanged);
+    _webcamStreamer.addListener(_onSyncStateChanged);
 
     WakelockPlus.enable();
     _initializeStudio();
@@ -107,6 +112,8 @@ class _StudioScreenState extends State<StudioScreen>
     WidgetsBinding.instance.removeObserver(this);
     _syncSub?.cancel();
     widget.syncService?.removeListener(_onSyncStateChanged);
+    _webcamStreamer.removeListener(_onSyncStateChanged);
+    _webcamStreamer.dispose();
     _countdownTimer?.cancel();
     _recordingTimer?.cancel();
     _manualScrollTicker.dispose();
@@ -130,6 +137,7 @@ class _StudioScreenState extends State<StudioScreen>
   Future<void> _handleAppPaused() async {
     _cancelCountdown();
     _stopManualAutoScroll();
+    await _webcamStreamer.stop();
     await _speechService.stopListening();
     if (_isRecording) {
       await _stopRecordingAndSave();
@@ -157,7 +165,7 @@ class _StudioScreenState extends State<StudioScreen>
         }
       });
     }
-    if (!_settings.oledBlackMode &&
+    if ((!_settings.oledBlackMode || _streamWebcamToPc) &&
         _permissions?.canRecordVideo == true &&
         _cameraController == null) {
       await _initCamera();
@@ -189,7 +197,9 @@ class _StudioScreenState extends State<StudioScreen>
       _isScreenCaptured = captured;
     });
 
-    if (!perms.canRecordVideo && !widget.liveSyncMode && !_settings.oledBlackMode) {
+    if (!perms.canRecordVideo &&
+        !widget.liveSyncMode &&
+        !_settings.oledBlackMode) {
       setState(() {
         _isInitializing = false;
       });
@@ -197,7 +207,7 @@ class _StudioScreenState extends State<StudioScreen>
     }
 
     await AudioSessionService.configureForSimultaneousCapture();
-    if (perms.canRecordVideo && !_settings.oledBlackMode) {
+    if (perms.canRecordVideo && (!_settings.oledBlackMode || _streamWebcamToPc)) {
       await _initCamera();
     }
 
@@ -238,6 +248,9 @@ class _StudioScreenState extends State<StudioScreen>
         selected,
         _settings.videoQuality.resolutionPreset,
         enableAudio: true,
+        imageFormatGroup: !kIsWeb && Platform.isIOS
+            ? ImageFormatGroup.bgra8888
+            : ImageFormatGroup.yuv420,
       );
 
       await controller.initialize();
@@ -257,6 +270,15 @@ class _StudioScreenState extends State<StudioScreen>
         _cameraController = controller;
         _cameraError = null;
       });
+
+      final sync = widget.syncService;
+      if (_streamWebcamToPc && sync != null && sync.state.isConnected) {
+        await _webcamStreamer.start(
+          controller: controller,
+          config: sync.config,
+          mirror: _settings.useFrontCamera,
+        );
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -274,6 +296,7 @@ class _StudioScreenState extends State<StudioScreen>
       _isSwitchingCamera = true;
     });
 
+    await _webcamStreamer.stop();
     final old = _cameraController;
     _cameraController = null;
     if (mounted) {
@@ -481,6 +504,10 @@ class _StudioScreenState extends State<StudioScreen>
             );
           }
         });
+
+      case CuevoAnswerErrorEvent():
+      case CuevoNoticeEvent():
+        break;
     }
   }
 
@@ -490,6 +517,32 @@ class _StudioScreenState extends State<StudioScreen>
         _cameraController == null &&
         _permissions?.canRecordVideo == true) {
       await _initCamera();
+    }
+  }
+
+  Future<void> _togglePcCamStream() async {
+    final sync = widget.syncService;
+    if (sync == null || !sync.state.isConnected) {
+      await _openPairPc();
+      return;
+    }
+
+    final next = !_streamWebcamToPc;
+    setState(() => _streamWebcamToPc = next);
+
+    if (!next) {
+      await _webcamStreamer.stop();
+      return;
+    }
+
+    if (_cameraController == null) {
+      await _initCamera();
+    } else if (_cameraController!.value.isInitialized) {
+      await _webcamStreamer.start(
+        controller: _cameraController!,
+        config: sync.config,
+        mirror: _settings.useFrontCamera,
+      );
     }
   }
 
@@ -722,6 +775,9 @@ class _StudioScreenState extends State<StudioScreen>
     }
 
     try {
+      if (_webcamStreamer.isStreaming) {
+        await _webcamStreamer.stop();
+      }
       await controller.startVideoRecording();
 
       await _speechService.setRecordingVideo(true);
@@ -855,6 +911,20 @@ class _StudioScreenState extends State<StudioScreen>
         setState(() {
           _isSavingVideo = false;
         });
+        final sync = widget.syncService;
+        if (_streamWebcamToPc &&
+            sync != null &&
+            sync.state.isConnected &&
+            _cameraController != null &&
+            _cameraController!.value.isInitialized) {
+          unawaited(
+            _webcamStreamer.start(
+              controller: _cameraController!,
+              config: sync.config,
+              mirror: _settings.useFrontCamera,
+            ),
+          );
+        }
       }
     }
   }
@@ -950,6 +1020,10 @@ class _StudioScreenState extends State<StudioScreen>
                     scrollController: _scrollController,
                     autoCenterActiveWord:
                         _settings.scrollMode == ScrollMode.voiceFollow,
+                    predictedPositionProvider: _engine.computePredictedPosition,
+                    enablePacePrediction:
+                        _settings.scrollMode == ScrollMode.voiceFollow &&
+                            _isVoiceTrackingActive,
                     height: overlayHeight,
                     oledBlackMode: _settings.oledBlackMode,
                     lensAlignZone: _settings.lensAlignZone,
@@ -1138,6 +1212,18 @@ class _StudioScreenState extends State<StudioScreen>
                       onPressed: _openPairPc,
                     ),
                     const SizedBox(width: 6),
+                    if (sync.state.isConnected) ...[
+                      _GlassPillButton(
+                        icon: _webcamStreamer.isStreaming
+                            ? Icons.videocam_rounded
+                            : Icons.videocam_off_rounded,
+                        label: _webcamStreamer.isStreaming ? 'PC Cam Live' : 'PC Cam',
+                        highlighted: _webcamStreamer.isStreaming,
+                        enabled: !controlsLocked,
+                        onPressed: controlsLocked ? null : _togglePcCamStream,
+                      ),
+                      const SizedBox(width: 6),
+                    ],
                   ],
                   _GlassPillButton(
                     icon: Icons.dark_mode_rounded,

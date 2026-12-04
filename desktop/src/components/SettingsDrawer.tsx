@@ -45,12 +45,16 @@ export function SettingsDrawer({
 
   const [autoVad, setAutoVad] = useState(false);
   const [hotkeyRMode, setHotkeyRMode] = useState<HotkeyRMode>('toggle_listen');
+  const [virtualCamEnabled, setVirtualCamEnabled] = useState(true);
+  const [virtualCamStatus, setVirtualCamStatus] = useState('');
+  const [webcamMirror, setWebcamMirror] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const loadAll = async () => {
-    const [s, audioInfo] = await Promise.all([
+    const [s, audioInfo, webcam] = await Promise.all([
       api.getSettings(),
       api.listAudioDevices(),
+      api.getWebcamStatus(),
     ]);
     setSettings(s);
     setDevices(audioInfo.devices);
@@ -71,6 +75,9 @@ export function SettingsDrawer({
 
     setAutoVad(s.auto_vad);
     setHotkeyRMode(s.hotkey_r_mode);
+    setVirtualCamEnabled(webcam.virtual_cam_enabled);
+    setVirtualCamStatus(webcam.virtual_cam_status);
+    setWebcamMirror(webcam.mirror);
   };
 
   useEffect(() => {
@@ -106,7 +113,13 @@ export function SettingsDrawer({
       if (geminiKey.trim()) payload.gemini_api_key = geminiKey.trim();
       if (openaiKey.trim()) payload.openai_api_key = openaiKey.trim();
 
-      await api.updateSettings(payload);
+      await Promise.all([
+        api.updateSettings(payload),
+        api.updateWebcamConfig({
+          virtual_cam_enabled: virtualCamEnabled,
+          mirror: webcamMirror,
+        }),
+      ]);
       onUpdated();
       onNotify('Settings saved.');
       onClose();
@@ -392,6 +405,43 @@ export function SettingsDrawer({
                 Ctrl+Shift+Space (Generate) · Ctrl+Shift+S (Condense) · Ctrl+Shift+E (Expand) · Ctrl+Shift+R (Listen/Clear)
               </p>
             </div>
+          </section>
+
+          {/* Virtual Webcam Output */}
+          <section className="space-y-3 border-t border-white/[0.06] pt-4">
+            <label className="block text-xs font-bold uppercase tracking-wider text-[#A99FA6]">
+              Virtual Webcam Output
+            </label>
+
+            <label className="flex items-center justify-between rounded-[18px] border border-white/[0.08] bg-[#282328]/70 px-4 py-3 cursor-pointer">
+              <div>
+                <div className="text-xs font-bold text-[#F7F3EE]">Output to OBS Virtual Camera</div>
+                <div className="text-[11px] text-[#A99FA6]">
+                  {virtualCamStatus || 'Preview only when OBS Virtual Camera is absent'}
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={virtualCamEnabled}
+                onChange={(e) => setVirtualCamEnabled(e.target.checked)}
+                className="h-4 w-4 accent-[#A7D7C5]"
+              />
+            </label>
+
+            <label className="flex items-center justify-between rounded-[18px] border border-white/[0.08] bg-[#282328]/70 px-4 py-3 cursor-pointer">
+              <div>
+                <div className="text-xs font-bold text-[#F7F3EE]">Mirror Phone Webcam</div>
+                <div className="text-[11px] text-[#A99FA6]">
+                  Flip incoming mobile camera frames horizontally
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={webcamMirror}
+                onChange={(e) => setWebcamMirror(e.target.checked)}
+                className="h-4 w-4 accent-[#F7B28B]"
+              />
+            </label>
           </section>
         </div>
 

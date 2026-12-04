@@ -9,6 +9,7 @@ import type {
   ServiceStatus,
   SessionEntry,
   Tone,
+  WebcamStatus,
 } from '../types';
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -35,8 +36,27 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getStatus: () => request<ServiceStatus>('/api/status'),
-  getPairing: () => request<PairingInfo>('/api/pairing'),
+  getPairing: (host?: string) =>
+    request<PairingInfo>(
+      `/api/pairing${host ? `?host=${encodeURIComponent(host)}` : ''}`
+    ),
+  setPairingHost: (host: string) =>
+    request<PairingInfo>('/api/pairing/host', {
+      method: 'POST',
+      body: JSON.stringify({ host }),
+    }),
   rotatePin: () => request<PairingInfo>('/api/pairing/rotate', { method: 'POST' }),
+
+  getWebcamStatus: () => request<WebcamStatus>('/api/webcam/status'),
+  updateWebcamConfig: (patch: {
+    virtual_cam_enabled?: boolean;
+    mirror?: boolean;
+    rotation?: number;
+  }) =>
+    request<WebcamStatus>('/api/webcam/config', {
+      method: 'POST',
+      body: JSON.stringify(patch),
+    }),
 
   listAudioDevices: () =>
     request<{
@@ -71,6 +91,7 @@ export const api = {
   saveProfile: (payload: {
     id?: string;
     name: string;
+    personal_context?: string;
     resume_text: string;
     jd_text: string;
     talking_points: string;

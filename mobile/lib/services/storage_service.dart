@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/interview_profile.dart';
 import '../models/prompter_settings.dart';
 import '../models/script_model.dart';
 
@@ -9,6 +10,9 @@ class StorageService {
   static const String scriptsKey = 'vp_scripts_v1';
   static const String initializedKey = 'vp_initialized_v1';
   static const String settingsKey = 'vp_settings_v1';
+  static const String cuevoSyncKey = 'vp_cuevo_sync_v1';
+  static const String cuevoProfileKey = 'vp_cuevo_profile_v1';
+  static const String cuevoAiSettingsKey = 'vp_cuevo_ai_settings_v1';
 
   final SharedPreferences _prefs;
 
@@ -114,8 +118,6 @@ class StorageService {
     await _prefs.setString(settingsKey, jsonEncode(settings.toJson()));
   }
 
-  static const String cuevoSyncKey = 'vp_cuevo_sync_v1';
-
   CuevoConnectionConfig loadCuevoConfig() {
     final raw = _prefs.getString(cuevoSyncKey);
     if (raw == null || raw.isEmpty) {
@@ -136,6 +138,50 @@ class StorageService {
 
   Future<void> saveCuevoConfig(CuevoConnectionConfig config) async {
     await _prefs.setString(cuevoSyncKey, jsonEncode(config.toJson()));
+  }
+
+  MobileInterviewProfile loadInterviewProfile() {
+    final raw = _prefs.getString(cuevoProfileKey);
+    if (raw == null || raw.isEmpty) {
+      return const MobileInterviewProfile();
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<dynamic, dynamic>) {
+        return MobileInterviewProfile.fromJson(
+          Map<String, dynamic>.from(decoded),
+        );
+      }
+    } catch (_) {
+      // Ignore malformed stored profile.
+    }
+    return const MobileInterviewProfile();
+  }
+
+  Future<void> saveInterviewProfile(MobileInterviewProfile profile) async {
+    await _prefs.setString(cuevoProfileKey, jsonEncode(profile.toJson()));
+  }
+
+  MobileAiSettings loadAiSettings() {
+    final raw = _prefs.getString(cuevoAiSettingsKey);
+    if (raw == null || raw.isEmpty) {
+      return const MobileAiSettings();
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<dynamic, dynamic>) {
+        return MobileAiSettings.fromJson(
+          Map<String, dynamic>.from(decoded),
+        );
+      }
+    } catch (_) {
+      // Ignore malformed stored AI settings.
+    }
+    return const MobileAiSettings();
+  }
+
+  Future<void> saveAiSettings(MobileAiSettings aiSettings) async {
+    await _prefs.setString(cuevoAiSettingsKey, jsonEncode(aiSettings.toJson()));
   }
 }
 

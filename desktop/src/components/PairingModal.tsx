@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { RefreshCw, Smartphone, X } from 'lucide-react';
+import { RefreshCw, Smartphone, Wifi, X } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { api } from '../lib/api';
 import type { PairingInfo } from '../types';
@@ -27,6 +27,15 @@ export function PairingModal({ open, mobileCount, onClose }: PairingModalProps) 
 
   if (!open) return null;
 
+  const handleSelectAdapter = async (ip: string) => {
+    try {
+      const next = await api.setPairingHost(ip);
+      setInfo(next);
+    } catch {
+      // ignore adapter error
+    }
+  };
+
   const handleRotate = async () => {
     setRotating(true);
     try {
@@ -36,6 +45,8 @@ export function PairingModal({ open, mobileCount, onClose }: PairingModalProps) 
       setRotating(false);
     }
   };
+
+  const adapters = info?.adapters ?? [];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm">
@@ -76,14 +87,35 @@ export function PairingModal({ open, mobileCount, onClose }: PairingModalProps) 
             )}
           </div>
 
-          <div className="mt-5 w-full rounded-[18px] border border-white/[0.08] bg-[#141214] p-4">
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-[#A99FA6]">Local LAN Address</span>
-              <span className="font-mono font-semibold text-[#F7F3EE]">
-                {info ? `${info.host}:${info.port}` : '...'}
-              </span>
+          <div className="mt-5 w-full space-y-3 rounded-[18px] border border-white/[0.08] bg-[#141214] p-4">
+            <div>
+              <div className="mb-1.5 flex items-center justify-between text-xs text-[#A99FA6]">
+                <span className="flex items-center gap-1.5">
+                  <Wifi className="h-3.5 w-3.5 text-[#F7B28B]" />
+                  Local LAN Address
+                </span>
+                <span className="font-mono font-semibold text-[#F7F3EE]">
+                  {info ? `${info.host}:${info.port}` : '...'}
+                </span>
+              </div>
+              {adapters.length > 0 && (
+                <select
+                  value={info?.host ?? ''}
+                  onChange={(e) => handleSelectAdapter(e.target.value)}
+                  aria-label="Select LAN IP adapter"
+                  className="cuevo-input py-1.5 text-xs font-mono"
+                >
+                  {adapters.map((a) => (
+                    <option key={a.ip} value={a.ip}>
+                      {a.ip} — {a.name}
+                      {a.is_virtual ? ' (Virtual)' : a.is_default_route ? ' (Primary)' : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
-            <div className="mt-3 flex items-center justify-between">
+
+            <div className="flex items-center justify-between border-t border-white/[0.06] pt-2.5">
               <span className="text-xs text-[#A99FA6]">4-Digit Pairing PIN</span>
               <div className="flex items-center gap-2.5">
                 <span className="font-mono text-2xl font-extrabold tracking-[0.22em] text-[#F7B28B] tabular-nums">

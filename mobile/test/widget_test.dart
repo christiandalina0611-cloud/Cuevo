@@ -1,17 +1,25 @@
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:voice_prompter/main.dart';
 import 'package:voice_prompter/services/storage_service.dart';
 
 void main() {
-  testWidgets('Script library displays preloaded sample script and opens editor',
+  testWidgets(
+      'Home hub presents separate modes and Teleprompter mode preserves script creation flow',
       (WidgetTester tester) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final prefs = await SharedPreferences.getInstance();
     final storage = StorageService(prefs);
 
     await tester.pumpWidget(VoicePrompterApp(storageService: storage));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cuevo'), findsOneWidget);
+    expect(find.text('Teleprompter Mode'), findsOneWidget);
+    expect(find.text('Interview Assistance Mode'), findsOneWidget);
+
+    await tester.tap(find.text('Open Teleprompter'));
     await tester.pumpAndSettle();
 
     expect(find.text('VoicePrompter'), findsOneWidget);

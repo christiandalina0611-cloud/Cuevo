@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'screens/script_library_screen.dart';
+import 'screens/home_hub_screen.dart';
 import 'services/cuevo_sync_service.dart';
 import 'services/storage_service.dart';
 import 'theme/app_theme.dart';
@@ -31,11 +31,11 @@ class VoicePrompterApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'VoicePrompter',
+      title: 'Cuevo',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.dark,
       darkTheme: AppTheme.darkTheme,
-      home: ScriptLibraryScreen(
+      home: HomeHubScreen(
         storageService: storageService,
         syncService: syncService,
       ),

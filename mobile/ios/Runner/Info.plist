@@ -37,10 +37,16 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>VoicePrompter needs access to your Photos library to save recorded videos into the VoicePrompter album.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>VoicePrompter uses your local Wi-Fi network to sync live teleprompter cues and scripts from Cuevo on your PC.</string>
+	<string>Cuevo needs local network access on Wi-Fi to pair with your PC, receive live answers/teleprompter cues, and stream camera video.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_cuevo._tcp</string>
+	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>
+		<true/>
+		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
 	<key>UIApplicationSceneManifest</key>

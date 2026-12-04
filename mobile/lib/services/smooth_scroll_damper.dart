@@ -107,6 +107,23 @@ class SmoothScrollDamper {
     return result;
   }
 
+  static double interpolateWordOffset(
+    List<double> offsets,
+    double fractionalIndex,
+  ) {
+    if (offsets.isEmpty) {
+      return 0.0;
+    }
+    if (offsets.length == 1) {
+      return offsets.first;
+    }
+    final clamped = fractionalIndex.clamp(0.0, (offsets.length - 1).toDouble());
+    final low = clamped.floor();
+    final high = math.min(offsets.length - 1, low + 1);
+    final t = clamped - low;
+    return offsets[low] + (offsets[high] - offsets[low]) * t;
+  }
+
   static SmoothDampStep step({
     required double current,
     required double target,

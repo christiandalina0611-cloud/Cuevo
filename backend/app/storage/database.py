@@ -43,6 +43,7 @@ class Database:
                     CREATE TABLE IF NOT EXISTS context_profiles (
                         id TEXT PRIMARY KEY,
                         name TEXT NOT NULL,
+                        personal_context TEXT NOT NULL DEFAULT '',
                         resume_text TEXT NOT NULL DEFAULT '',
                         jd_text TEXT NOT NULL DEFAULT '',
                         talking_points TEXT NOT NULL DEFAULT '',
@@ -73,6 +74,14 @@ class Database:
                     );
                     """
                 )
+                cols = {
+                    row["name"]
+                    for row in conn.execute("PRAGMA table_info(context_profiles)").fetchall()
+                }
+                if "personal_context" not in cols:
+                    conn.execute(
+                        "ALTER TABLE context_profiles ADD COLUMN personal_context TEXT NOT NULL DEFAULT ''"
+                    )
 
     def _seed_default_profile(self) -> None:
         with self._lock:
@@ -82,6 +91,7 @@ class Database:
                 default_profile = ContextProfile(
                     id="default-profile",
                     name="Default Interview Profile",
+                    personal_context="",
                     resume_text="",
                     jd_text="",
                     talking_points="",
@@ -94,6 +104,7 @@ class Database:
                     ContextProfileCreate(
                         id=default_profile.id,
                         name=default_profile.name,
+                        personal_context=default_profile.personal_context,
                         resume_text=default_profile.resume_text,
                         jd_text=default_profile.jd_text,
                         talking_points=default_profile.talking_points,
@@ -107,6 +118,7 @@ class Database:
         return ContextProfile(
             id=row["id"],
             name=row["name"],
+            personal_context=row["personal_context"] if "personal_context" in row.keys() else "",
             resume_text=row["resume_text"],
             jd_text=row["jd_text"],
             talking_points=row["talking_points"],
@@ -186,11 +198,12 @@ class Database:
                 conn.execute(
                     """
                     INSERT INTO context_profiles (
-                        id, name, resume_text, jd_text, talking_points,
+                        id, name, personal_context, resume_text, jd_text, talking_points,
                         tone, is_active, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         name = excluded.name,
+                        personal_context = excluded.personal_context,
                         resume_text = excluded.resume_text,
                         jd_text = excluded.jd_text,
                         talking_points = excluded.talking_points,
@@ -201,6 +214,7 @@ class Database:
                     (
                         profile_id,
                         payload.name.strip() or "Untitled Profile",
+                        payload.personal_context,
                         payload.resume_text,
                         payload.jd_text,
                         payload.talking_points,

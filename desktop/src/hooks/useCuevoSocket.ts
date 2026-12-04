@@ -5,11 +5,13 @@ import type {
   ServiceStatus,
   Tone,
   TranscriptItem,
+  WebcamStatus,
 } from '../types';
 
 export interface CuevoSocketState {
   connected: boolean;
   status: ServiceStatus | null;
+  webcamStatus: WebcamStatus | null;
   audioLevel: number;
   transcripts: TranscriptItem[];
   interimTranscript: TranscriptItem | null;
@@ -24,6 +26,7 @@ export interface CuevoSocketState {
 export function useCuevoSocket(onSessionLogged?: () => void): CuevoSocketState {
   const [connected, setConnected] = useState(false);
   const [status, setStatus] = useState<ServiceStatus | null>(null);
+  const [webcamStatus, setWebcamStatus] = useState<WebcamStatus | null>(null);
   const [audioLevel, setAudioLevel] = useState(0);
   const [transcripts, setTranscripts] = useState<TranscriptItem[]>([]);
   const [interimTranscript, setInterimTranscript] = useState<TranscriptItem | null>(null);
@@ -66,12 +69,19 @@ export function useCuevoSocket(onSessionLogged?: () => void): CuevoSocketState {
             case 'status': {
               const s = msg.data as ServiceStatus;
               setStatus(s);
+              if (s.webcam) {
+                setWebcamStatus(s.webcam);
+              }
               setMobileCount(s.mobile_count ?? 0);
               setTranscripts(s.transcript ?? []);
               setInterimTranscript(s.interim_transcript ?? null);
               if (s.active_answer) {
                 setActiveAnswer(s.active_answer);
               }
+              break;
+            }
+            case 'webcam_status': {
+              setWebcamStatus(msg.data as WebcamStatus);
               break;
             }
             case 'clients': {
@@ -183,6 +193,7 @@ export function useCuevoSocket(onSessionLogged?: () => void): CuevoSocketState {
   return {
     connected,
     status,
+    webcamStatus,
     audioLevel,
     transcripts,
     interimTranscript,

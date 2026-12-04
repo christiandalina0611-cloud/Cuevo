@@ -1,15 +1,22 @@
 import AVFoundation
+import CoreImage
 import Flutter
+import PDFKit
 import Speech
 import UIKit
+import UniformTypeIdentifiers
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private let audioSessionChannelName = "com.voiceprompter/audio_session"
   private let iosSpeechChannelName = "com.voiceprompter/ios_speech"
   private let iosSpeechEventsChannelName = "com.voiceprompter/ios_speech_events"
+  private let frameEncoderChannelName = "com.cuevo/frame_encoder"
+  private let documentPickerChannelName = "com.cuevo/document_picker"
 
   private var speechManager: ContinuousSpeechManager?
+  private var frameEncoder: CuevoFrameEncoder?
+  private var documentPickerHelper: CuevoDocumentPickerHelper?
 
   override func application(
     _ application: UIApplication,
@@ -61,6 +68,34 @@ import UIKit
       binaryMessenger: messenger
     )
     speechEventChannel.setStreamHandler(manager)
+
+    let encoder = CuevoFrameEncoder()
+    self.frameEncoder = encoder
+    let encoderChannel = FlutterMethodChannel(
+      name: frameEncoderChannelName,
+      binaryMessenger: messenger
+    )
+    encoderChannel.setMethodCallHandler { [weak encoder] call, result in
+      guard let encoder = encoder else {
+        result(nil)
+        return
+      }
+      encoder.handleMethodCall(call, result: result)
+    }
+
+    let picker = CuevoDocumentPickerHelper()
+    self.documentPickerHelper = picker
+    let pickerChannel = FlutterMethodChannel(
+      name: documentPickerChannelName,
+      binaryMessenger: messenger
+    )
+    pickerChannel.setMethodCallHandler { [weak picker] call, result in
+      guard let picker = picker else {
+        result(nil)
+        return
+      }
+      picker.handleMethodCall(call, result: result)
+    }
   }
 }
 
@@ -952,6 +987,204 @@ final class ContinuousSpeechManager: NSObject, FlutterStreamHandler {
     } else {
       DispatchQueue.main.async { [weak self] in
         self?.eventSink?(payload)
+      }
+    }
+  }
+}
+
+final class CuevoFrameEncoder: NSObject {
+  private let encodeQueue = DispatchQueue(label: "com.cuevo.frame_encoder", qos: .userInitiated)
+  private let ciContext = CIContext(options: [.useSoftwareRenderer: false])
+  private let colorSpace = CGColorSpaceCreateDeviceRGB()
+
+  func handleMethodCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard call.method == "encodeBgraToJpeg",
+          let args = call.arguments as? [String: Any],
+          let bytesData = args["bytes"] as? FlutterStandardTypedData,
+          let width = args["width"] as? Int,
+          let height = args["height"] as? Int,
+          let bytesPerRow = args["bytesPerRow"] as? Int,
+          width > 0,
+          height > 0,
+          bytesPerRow > 0 else {
+      result(nil)
+      return
+    }
+
+    let rawQuality = (args["quality"] as? NSNumber)?.doubleValue ?? 0.72
+    let quality = max(0.25, min(0.95, rawQuality))
+    let maxWidth = (args["maxWidth"] as? NSNumber)?.intValue ?? 720
+    let bitmapData = bytesData.data
+
+    encodeQueue.async { [weak self] in
+      guard let self = self else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+
+      guard let provider = CGDataProvider(data: bitmapData as CFData) else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+      let bitmapInfo = CGBitmapInfo(
+        rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue |
+          CGBitmapInfo.byteOrder32Little.rawValue
+      )
+      guard let baseCgImage = CGImage(
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bitsPerPixel: 32,
+        bytesPerRow: bytesPerRow,
+        space: self.colorSpace,
+        bitmapInfo: bitmapInfo,
+        provider: provider,
+        decode: nil,
+        shouldInterpolate: true,
+        intent: .defaultIntent
+      ) else {
+        DispatchQueue.main.async { result(nil) }
+        return
+      }
+
+      let finalCgImage: CGImage
+      if maxWidth > 0 && width > maxWidth {
+        let scale = CGFloat(maxWidth) / CGFloat(width)
+        let ciImage = CIImage(cgImage: baseCgImage)
+          .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        if let scaled = self.ciContext.createCGImage(ciImage, from: ciImage.extent) {
+          finalCgImage = scaled
+        } else {
+          finalCgImage = baseCgImage
+        }
+      } else {
+        finalCgImage = baseCgImage
+      }
+
+      let jpegData = UIImage(cgImage: finalCgImage).jpegData(compressionQuality: CGFloat(quality))
+
+      DispatchQueue.main.async {
+        if let data = jpegData {
+          result(FlutterStandardTypedData(bytes: data))
+        } else {
+          result(nil)
+        }
+      }
+    }
+  }
+}
+
+final class CuevoDocumentPickerHelper: NSObject, UIDocumentPickerDelegate {
+  private var pendingResult: FlutterResult?
+
+  func handleMethodCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard call.method == "pickResumeDocument" else {
+      result(FlutterMethodNotImplemented)
+      return
+    }
+
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else {
+        result(nil)
+        return
+      }
+      guard self.pendingResult == nil else {
+        result(FlutterError(code: "PICKER_BUSY", message: "Document picker is already open.", details: nil))
+        return
+      }
+
+      guard let presenter = self.topViewController() else {
+        result(FlutterError(code: "NO_PRESENTER", message: "Unable to find active screen.", details: nil))
+        return
+      }
+
+      self.pendingResult = result
+      var types: [UTType] = [.plainText, .pdf]
+      if let mdType = UTType(filenameExtension: "md") {
+        types.append(mdType)
+      }
+      let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+      picker.delegate = self
+      picker.allowsMultipleSelection = false
+      presenter.present(picker, animated: true)
+    }
+  }
+
+  private func topViewController() -> UIViewController? {
+    let keyWindow = UIApplication.shared.connectedScenes
+      .compactMap { $0 as? UIWindowScene }
+      .flatMap { $0.windows }
+      .first { $0.isKeyWindow }
+    var current = keyWindow?.rootViewController
+    while let next = current?.presentedViewController {
+      current = next
+    }
+    return current
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    let callback = pendingResult
+    pendingResult = nil
+    callback?(nil)
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    let callback = pendingResult
+    pendingResult = nil
+    guard let url = urls.first else {
+      callback?(nil)
+      return
+    }
+
+    DispatchQueue.global(qos: .userInitiated).async {
+      let accessed = url.startAccessingSecurityScopedResource()
+      defer {
+        if accessed {
+          url.stopAccessingSecurityScopedResource()
+        }
+      }
+
+      let filename = url.lastPathComponent
+      let isPdf = url.pathExtension.lowercased() == "pdf"
+      if isPdf {
+        guard let pdf = PDFDocument(url: url) else {
+          DispatchQueue.main.async {
+            callback?(FlutterError(code: "PDF_ERROR", message: "Unable to read PDF document.", details: nil))
+          }
+          return
+        }
+        var pages: [String] = []
+        for idx in 0..<pdf.pageCount {
+          if let pageText = pdf.page(at: idx)?.string?.trimmingCharacters(in: .whitespacesAndNewlines),
+             !pageText.isEmpty {
+            pages.append(pageText)
+          }
+        }
+        let extracted = pages.joined(separator: "\n\n")
+        DispatchQueue.main.async {
+          callback?([
+            "filename": filename,
+            "isPdf": true,
+            "text": extracted,
+          ])
+        }
+        return
+      }
+
+      do {
+        let data = try Data(contentsOf: url)
+        let text = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+        DispatchQueue.main.async {
+          callback?([
+            "filename": filename,
+            "isPdf": false,
+            "text": text,
+          ])
+        }
+      } catch {
+        DispatchQueue.main.async {
+          callback?(FlutterError(code: "READ_ERROR", message: error.localizedDescription, details: nil))
+        }
       }
     }
   }

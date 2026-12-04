@@ -25,6 +25,7 @@ class _PairPcScreenState extends State<PairPcScreen> {
 
   bool _scanTab = true;
   bool _handledScan = false;
+  ConnectionTestResult? _testResult;
 
   @override
   void initState() {
@@ -53,11 +54,29 @@ class _PairPcScreenState extends State<PairPcScreen> {
     }
   }
 
+  Future<void> _testManualConnection() async {
+    final host = _hostController.text.trim();
+    final port = int.tryParse(_portController.text.trim()) ?? 8765;
+    final pin = _pinController.text.trim();
+
+    final res = await widget.syncService.testConnection(
+      host: host,
+      port: port,
+      pin: pin,
+    );
+    if (mounted) {
+      setState(() {
+        _testResult = res;
+      });
+    }
+  }
+
   Future<void> _connectManual() async {
     final host = _hostController.text.trim();
     final port = int.tryParse(_portController.text.trim()) ?? 8765;
     final pin = _pinController.text.trim();
 
+    setState(() => _testResult = null);
     await widget.syncService.connect(
       host: host,
       port: port,
@@ -80,16 +99,15 @@ class _PairPcScreenState extends State<PairPcScreen> {
         _hostController.text = parsed.host;
         _portController.text = parsed.port.toString();
         _pinController.text = parsed.pin;
+        setState(() {
+          _scanTab = false;
+          _testResult = null;
+        });
         await widget.syncService.connect(
           host: parsed.host,
           port: parsed.port,
           pin: parsed.pin,
         );
-        if (mounted) {
-          setState(() {
-            _scanTab = false;
-          });
-        }
         break;
       }
     }
@@ -98,8 +116,12 @@ class _PairPcScreenState extends State<PairPcScreen> {
   @override
   Widget build(BuildContext context) {
     final state = widget.syncService.state;
+    final statusMsg = widget.syncService.statusMessage;
     final error = widget.syncService.lastError;
     final isConnected = state == CuevoConnectionState.connected;
+    final isBusy = state == CuevoConnectionState.connecting ||
+        state == CuevoConnectionState.testing ||
+        state == CuevoConnectionState.reconnecting;
 
     return Scaffold(
       appBar: AppBar(
@@ -147,7 +169,9 @@ class _PairPcScreenState extends State<PairPcScreen> {
                   border: Border.all(
                     color: isConnected
                         ? AppTheme.accentMint.withValues(alpha: 0.45)
-                        : AppTheme.hairline,
+                        : (state == CuevoConnectionState.error
+                            ? AppTheme.recordCoral.withValues(alpha: 0.55)
+                            : AppTheme.hairline),
                   ),
                 ),
                 child: Row(
@@ -160,9 +184,11 @@ class _PairPcScreenState extends State<PairPcScreen> {
                         shape: BoxShape.circle,
                         color: isConnected
                             ? AppTheme.accentMint
-                            : (state == CuevoConnectionState.disconnected
-                                ? AppTheme.inkMuted
-                                : AppTheme.accentPeach),
+                            : (state == CuevoConnectionState.error
+                                ? AppTheme.recordCoral
+                                : (state == CuevoConnectionState.disconnected
+                                    ? AppTheme.inkMuted
+                                    : AppTheme.accentPeach)),
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -230,7 +256,7 @@ class _PairPcScreenState extends State<PairPcScreen> {
                       ClipRRect(
                         borderRadius: BorderRadius.circular(20),
                         child: SizedBox(
-                          height: 270,
+                          height: 265,
                           width: double.infinity,
                           child: Stack(
                             fit: StackFit.expand,
@@ -257,7 +283,7 @@ class _PairPcScreenState extends State<PairPcScreen> {
                       ),
                       const SizedBox(height: 14),
                       const Text(
-                        'Point at the QR code in Cuevo Desktop → Pair Phone',
+                        'Point at the QR code shown when Cuevo Desktop opens',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 13,
@@ -315,9 +341,21 @@ class _PairPcScreenState extends State<PairPcScreen> {
                       const SizedBox(height: 10),
                       Row(
                         children: [
+                          OutlinedButton.icon(
+                            onPressed: isBusy ? null : _testManualConnection,
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 14,
+                              ),
+                            ),
+                            icon: const Icon(Icons.network_check_rounded, size: 17),
+                            label: const Text('Test'),
+                          ),
+                          const SizedBox(width: 10),
                           Expanded(
                             child: FilledButton(
-                              onPressed: _connectManual,
+                              onPressed: isBusy ? null : _connectManual,
                               style: FilledButton.styleFrom(
                                 padding: const EdgeInsets.symmetric(vertical: 14),
                               ),
@@ -327,16 +365,16 @@ class _PairPcScreenState extends State<PairPcScreen> {
                             ),
                           ),
                           if (state != CuevoConnectionState.disconnected) ...[
-                            const SizedBox(width: 10),
+                            const SizedBox(width: 8),
                             OutlinedButton(
                               onPressed: widget.syncService.disconnect,
                               style: OutlinedButton.styleFrom(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
+                                  horizontal: 14,
                                   vertical: 14,
                                 ),
                               ),
-                              child: const Text('Disconnect'),
+                              child: const Text('Stop'),
                             ),
                           ],
                         ],
@@ -346,26 +384,8 @@ class _PairPcScreenState extends State<PairPcScreen> {
                 ),
               ),
 
-            if (error != null) ...[
-              const SizedBox(height: 14),
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF2A1E16),
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: AppTheme.recordCoral.withValues(alpha: 0.45),
-                  ),
-                ),
-                child: Text(
-                  error,
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: AppTheme.inkPrimary,
-                  ),
-                ),
-              ),
-            ],
+            const SizedBox(height: 14),
+            _buildDiagnosticsCard(state, statusMsg, error),
 
             if (isConnected) ...[
               const SizedBox(height: 16),
@@ -380,11 +400,108 @@ class _PairPcScreenState extends State<PairPcScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 15),
                 ),
                 icon: const Icon(Icons.play_arrow_rounded),
-                label: const Text('Open Live Teleprompter'),
+                label: Text(
+                  widget.onOpenLiveStudio != null
+                      ? 'Open Live Mode'
+                      : 'Done — Return to Hub',
+                ),
               ),
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildDiagnosticsCard(
+    CuevoConnectionState state,
+    String statusMsg,
+    String? error,
+  ) {
+    final test = _testResult;
+    final hasError = state == CuevoConnectionState.error || error != null;
+    final isConnected = state == CuevoConnectionState.connected;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: hasError
+            ? const Color(0xFF2A1E16)
+            : (isConnected
+                ? AppTheme.accentMint.withValues(alpha: 0.10)
+                : AppTheme.surface),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: hasError
+              ? AppTheme.recordCoral.withValues(alpha: 0.45)
+              : (isConnected
+                  ? AppTheme.accentMint.withValues(alpha: 0.35)
+                  : AppTheme.hairline),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (state == CuevoConnectionState.connecting ||
+                  state == CuevoConnectionState.testing ||
+                  state == CuevoConnectionState.reconnecting)
+                const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppTheme.accentPeach,
+                  ),
+                )
+              else
+                Icon(
+                  isConnected
+                      ? Icons.check_circle_rounded
+                      : (hasError
+                          ? Icons.error_outline_rounded
+                          : Icons.info_outline_rounded),
+                  size: 16,
+                  color: isConnected
+                      ? AppTheme.accentMint
+                      : (hasError ? AppTheme.recordCoral : AppTheme.inkMuted),
+                ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  statusMsg,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.inkPrimary,
+                    height: 1.35,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (test?.hint != null && !test!.ok) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Tip: ${test.hint}',
+              style: const TextStyle(fontSize: 11.5, color: AppTheme.inkMuted),
+            ),
+          ],
+          if (hasError) ...[
+            const SizedBox(height: 8),
+            const Text(
+              '• Keep iPhone & PC on the same Wi-Fi network\n'
+              '• Allow Local Network for Cuevo in iOS Settings\n'
+              '• Switch PC Network Adapter dropdown if using VPN/WSL/VirtualBox',
+              style: TextStyle(
+                fontSize: 11.5,
+                color: AppTheme.inkMuted,
+                height: 1.4,
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

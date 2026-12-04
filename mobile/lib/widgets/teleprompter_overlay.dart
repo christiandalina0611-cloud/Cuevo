@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +9,20 @@ import '../models/prompter_settings.dart';
 import '../services/smooth_scroll_damper.dart';
 import '../services/voice_scroll_engine.dart';
 import '../theme/app_theme.dart';
+
+class _TokenSpanRange {
+  final int tokenIndex;
+  final int paragraphIndex;
+  final int startOffset;
+  final int endOffset;
+
+  const _TokenSpanRange({
+    required this.tokenIndex,
+    required this.paragraphIndex,
+    required this.startOffset,
+    required this.endOffset,
+  });
+}
 
 class TeleprompterOverlay extends StatefulWidget {
   final List<ScriptToken> tokens;
@@ -24,6 +39,8 @@ class TeleprompterOverlay extends StatefulWidget {
   final bool oledBlackMode;
   final LensAlignZone lensAlignZone;
   final double textWidthFraction;
+  final double Function()? predictedPositionProvider;
+  final bool enablePacePrediction;
 
   const TeleprompterOverlay({
     super.key,
@@ -41,6 +58,8 @@ class TeleprompterOverlay extends StatefulWidget {
     this.oledBlackMode = false,
     this.lensAlignZone = LensAlignZone.topCenter,
     this.textWidthFraction = 1.0,
+    this.predictedPositionProvider,
+    this.enablePacePrediction = false,
   });
 
   @override
@@ -50,8 +69,12 @@ class TeleprompterOverlay extends StatefulWidget {
 class TeleprompterOverlayState extends State<TeleprompterOverlay>
     with SingleTickerProviderStateMixin {
   final GlobalKey _viewportKey = GlobalKey();
-  late List<GlobalKey> _wordKeys;
   late final Ticker _chaseTicker;
+
+  List<List<ScriptToken>> _paragraphs = const <List<ScriptToken>>[];
+  List<GlobalKey> _paragraphKeys = <GlobalKey>[];
+  List<_TokenSpanRange> _tokenRanges = const <_TokenSpanRange>[];
+  List<TapGestureRecognizer> _tapRecognizers = <TapGestureRecognizer>[];
 
   List<double> _wordTargetOffsets = const <double>[];
   double? _lastLayoutWidth;
@@ -63,12 +86,13 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
   double _targetOffset = 0.0;
   double _currentVelocity = 0.0;
   Duration _lastTickElapsed = Duration.zero;
+  DateTime _lastWordAdvanceTime = DateTime.fromMillisecondsSinceEpoch(0);
   bool _fastCatchUp = false;
 
   @override
   void initState() {
     super.initState();
-    _rebuildKeys();
+    _rebuildParagraphData();
     _chaseTicker = createTicker(_onChaseTick);
     _scheduleMetricsRecompute(
       centerIndex: widget.autoCenterActiveWord ? widget.activeWordIndex : null,
@@ -79,6 +103,10 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
   @override
   void dispose() {
     _chaseTicker.dispose();
+    for (final recognizer in _tapRecognizers) {
+      recognizer.dispose();
+    }
+    _tapRecognizers = <TapGestureRecognizer>[];
     super.dispose();
   }
 
@@ -116,24 +144,12 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
         oldWidget.lensAlignZone != widget.lensAlignZone;
 
     if (tokensChanged) {
+      _rebuildParagraphData();
+      _wordTargetOffsets = const <double>[];
       if (isStreamingAppend) {
-        if (_wordKeys.length < widget.tokens.length) {
-          _wordKeys = <GlobalKey>[
-            ..._wordKeys,
-            ...List<GlobalKey>.generate(
-              widget.tokens.length - _wordKeys.length,
-              (_) => GlobalKey(),
-            ),
-          ];
-        } else if (_wordKeys.length > widget.tokens.length) {
-          _wordKeys = _wordKeys.sublist(0, widget.tokens.length);
-        }
-        _wordTargetOffsets = const <double>[];
         _scheduleMetricsRecompute(centerIndex: null, animate: false);
         return;
       }
-      _rebuildKeys();
-      _wordTargetOffsets = const <double>[];
       _targetOffset = 0.0;
       _currentVelocity = 0.0;
     }
@@ -141,10 +157,9 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
     if (layoutChanged) {
       _wordTargetOffsets = const <double>[];
       _scheduleMetricsRecompute(
-        centerIndex:
-            widget.autoCenterActiveWord && !_isUserScrolling
-                ? widget.activeWordIndex
-                : null,
+        centerIndex: widget.autoCenterActiveWord && !_isUserScrolling
+            ? widget.activeWordIndex
+            : null,
         animate: false,
       );
       return;
@@ -159,6 +174,9 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
         (indexChanged || switchedToAuto)) {
       if (_isWithinDragCooldown() && !switchedToAuto) {
         return;
+      }
+      if (indexChanged) {
+        _lastWordAdvanceTime = DateTime.now();
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || !widget.autoCenterActiveWord || _isUserScrolling) {
@@ -187,11 +205,66 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
     return false;
   }
 
-  void _rebuildKeys() {
-    _wordKeys = List<GlobalKey>.generate(
+  void _rebuildParagraphData() {
+    for (final recognizer in _tapRecognizers) {
+      recognizer.dispose();
+    }
+    _tapRecognizers = List<TapGestureRecognizer>.generate(
       widget.tokens.length,
+      (idx) => TapGestureRecognizer()..onTap = () => widget.onWordTap(idx),
+    );
+
+    if (widget.tokens.isEmpty) {
+      _paragraphs = const <List<ScriptToken>>[];
+      _paragraphKeys = <GlobalKey>[];
+      _tokenRanges = const <_TokenSpanRange>[];
+      return;
+    }
+
+    final paragraphs = <List<ScriptToken>>[];
+    var currentParagraphIndex = widget.tokens.first.paragraphIndex;
+    var currentList = <ScriptToken>[];
+
+    for (final token in widget.tokens) {
+      if (token.paragraphIndex != currentParagraphIndex) {
+        paragraphs.add(currentList);
+        currentList = <ScriptToken>[];
+        currentParagraphIndex = token.paragraphIndex;
+      }
+      currentList.add(token);
+    }
+    if (currentList.isNotEmpty) {
+      paragraphs.add(currentList);
+    }
+
+    final ranges = <_TokenSpanRange>[];
+    for (var p = 0; p < paragraphs.length; p++) {
+      final pTokens = paragraphs[p];
+      var offset = 0;
+      for (var i = 0; i < pTokens.length; i++) {
+        final token = pTokens[i];
+        final len = token.displayText.length;
+        ranges.add(
+          _TokenSpanRange(
+            tokenIndex: token.index,
+            paragraphIndex: p,
+            startOffset: offset,
+            endOffset: offset + len,
+          ),
+        );
+        offset += len;
+        if (i < pTokens.length - 1) {
+          offset += 1; // Single separating space TextSpan
+        }
+      }
+    }
+
+    _paragraphs = paragraphs;
+    _paragraphKeys = List<GlobalKey>.generate(
+      paragraphs.length,
       (_) => GlobalKey(),
     );
+    _tokenRanges = ranges;
   }
 
   double get _guideTop => widget.height * 0.27;
@@ -214,6 +287,20 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
     });
   }
 
+  RenderParagraph? _findRenderParagraph(RenderObject? root) {
+    if (root == null) {
+      return null;
+    }
+    if (root is RenderParagraph) {
+      return root;
+    }
+    RenderParagraph? match;
+    root.visitChildren((child) {
+      match ??= _findRenderParagraph(child);
+    });
+    return match;
+  }
+
   void _recomputeLineMetrics() {
     if (!mounted ||
         widget.tokens.isEmpty ||
@@ -230,24 +317,58 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
       return;
     }
 
+    final renderParagraphs = List<RenderParagraph?>.filled(
+      _paragraphKeys.length,
+      null,
+    );
+    final paragraphTopYs = List<double>.filled(_paragraphKeys.length, 0.0);
+
+    for (var p = 0; p < _paragraphKeys.length; p++) {
+      final ctx = _paragraphKeys[p].currentContext;
+      final rp = _findRenderParagraph(ctx?.findRenderObject());
+      if (rp == null || !rp.attached) {
+        return;
+      }
+      final topLeft = viewportBox.globalToLocal(rp.localToGlobal(Offset.zero));
+      renderParagraphs[p] = rp;
+      paragraphTopYs[p] = topLeft.dy;
+    }
+
     final currentScrollOffset = widget.scrollController.offset;
     final maxScrollExtent = widget.scrollController.position.maxScrollExtent;
     final guideCenterY = _guideTop + (_guideHeight / 2.0);
     final layouts = <WordLineLayout>[];
 
-    for (var i = 0; i < _wordKeys.length; i++) {
-      final ctx = _wordKeys[i].currentContext;
-      final box = ctx?.findRenderObject() as RenderBox?;
-      if (box == null || !box.attached) {
-        // Not all keys laid out yet; fall back to per-word measurement until next pass.
-        return;
+    for (final range in _tokenRanges) {
+      final rp = renderParagraphs[range.paragraphIndex]!;
+      final boxes = rp.getBoxesForSelection(
+        TextSelection(
+          baseOffset: range.startOffset,
+          extentOffset: range.endOffset,
+        ),
+      );
+      if (boxes.isEmpty) {
+        final fallbackTop = layouts.isNotEmpty
+            ? layouts.last.top
+            : paragraphTopYs[range.paragraphIndex];
+        final fallbackHeight = layouts.isNotEmpty
+            ? layouts.last.height
+            : widget.fontSize * 1.38;
+        layouts.add(
+          WordLineLayout(
+            tokenIndex: range.tokenIndex,
+            top: fallbackTop,
+            height: fallbackHeight,
+          ),
+        );
+        continue;
       }
-      final topLeft = viewportBox.globalToLocal(box.localToGlobal(Offset.zero));
+      final firstBox = boxes.first;
       layouts.add(
         WordLineLayout(
-          tokenIndex: i,
-          top: topLeft.dy,
-          height: box.size.height,
+          tokenIndex: range.tokenIndex,
+          top: paragraphTopYs[range.paragraphIndex] + firstBox.top,
+          height: math.max(12.0, firstBox.bottom - firstBox.top),
         ),
       );
     }
@@ -264,29 +385,38 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
   double? _measureDirectTargetOffset(int clampedIndex) {
     if (!mounted ||
         widget.tokens.isEmpty ||
-        !widget.scrollController.hasClients) {
+        !widget.scrollController.hasClients ||
+        clampedIndex < 0 ||
+        clampedIndex >= _tokenRanges.length) {
       return null;
     }
 
-    final viewportContext = _viewportKey.currentContext;
-    final wordContext = _wordKeys[clampedIndex].currentContext;
-    if (viewportContext == null || wordContext == null) {
-      return null;
-    }
-
-    final viewportBox = viewportContext.findRenderObject() as RenderBox?;
-    final wordBox = wordContext.findRenderObject() as RenderBox?;
-    if (viewportBox == null ||
-        wordBox == null ||
-        !viewportBox.attached ||
-        !wordBox.attached) {
-      return null;
-    }
-
-    final wordTopLeft = viewportBox.globalToLocal(
-      wordBox.localToGlobal(Offset.zero),
+    final range = _tokenRanges[clampedIndex];
+    final viewportBox =
+        _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+    final rp = _findRenderParagraph(
+      _paragraphKeys[range.paragraphIndex].currentContext?.findRenderObject(),
     );
-    final wordCenterY = wordTopLeft.dy + (wordBox.size.height / 2.0);
+    if (viewportBox == null ||
+        rp == null ||
+        !viewportBox.attached ||
+        !rp.attached) {
+      return null;
+    }
+
+    final boxes = rp.getBoxesForSelection(
+      TextSelection(
+        baseOffset: range.startOffset,
+        extentOffset: range.endOffset,
+      ),
+    );
+    if (boxes.isEmpty) {
+      return null;
+    }
+    final paragraphTop =
+        viewportBox.globalToLocal(rp.localToGlobal(Offset.zero)).dy;
+    final box = boxes.first;
+    final wordCenterY = paragraphTop + (box.top + box.bottom) / 2.0;
     final guideCenterY = _guideTop + (_guideHeight / 2.0);
     final delta = wordCenterY - guideCenterY;
     final maxExtent = widget.scrollController.position.maxScrollExtent;
@@ -325,7 +455,6 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
     if (!allowBackward && _chaseTicker.isActive) {
       desired = math.max(_targetOffset, desired);
     } else if (!allowBackward && desired < widget.scrollController.offset - 2.0) {
-      // Never snap backward during normal forward voice tracking.
       desired = widget.scrollController.offset;
     }
 
@@ -340,7 +469,7 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
     _userDragCooldownUntil = null;
     _targetOffset = desired;
     _fastCatchUp = allowBackward ||
-        (desired - widget.scrollController.offset).abs() > 180.0;
+        (desired - widget.scrollController.offset).abs() > 140.0;
     if (!_chaseTicker.isActive) {
       _lastTickElapsed = Duration.zero;
       _chaseTicker.start();
@@ -370,6 +499,25 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
     _lastTickElapsed = elapsed;
 
     final maxExtent = widget.scrollController.position.maxScrollExtent;
+
+    var predictionActive = false;
+    if (widget.autoCenterActiveWord &&
+        widget.enablePacePrediction &&
+        widget.predictedPositionProvider != null &&
+        _wordTargetOffsets.length == widget.tokens.length) {
+      final predictedIndex = widget.predictedPositionProvider!();
+      if (predictedIndex > widget.activeWordIndex + 0.02) {
+        predictionActive = true;
+        final predictedTarget = SmoothScrollDamper.interpolateWordOffset(
+          _wordTargetOffsets,
+          predictedIndex,
+        ).clamp(0.0, maxExtent);
+        if (predictedTarget > _targetOffset) {
+          _targetOffset = predictedTarget;
+        }
+      }
+    }
+
     final clampedTarget = _targetOffset.clamp(0.0, maxExtent);
     final currentOffset = widget.scrollController.offset;
 
@@ -378,43 +526,22 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
       target: clampedTarget,
       velocity: _currentVelocity,
       dtSeconds: dtSeconds,
-      smoothTime: _fastCatchUp ? 0.28 : 0.42,
-      maxSpeed: _fastCatchUp ? 520.0 : 190.0,
+      smoothTime: _fastCatchUp ? 0.15 : 0.22,
+      maxSpeed: _fastCatchUp ? 720.0 : 340.0,
     );
 
     _currentVelocity = result.velocity;
     widget.scrollController.jumpTo(result.value.clamp(0.0, maxExtent));
 
-    if (result.settled) {
+    final withinPaceWindow = predictionActive &&
+        DateTime.now().difference(_lastWordAdvanceTime).inMilliseconds < 650;
+    if (result.settled && !withinPaceWindow) {
       _stopChaseTicker();
     }
   }
 
-  List<List<ScriptToken>> _groupByParagraph() {
-    if (widget.tokens.isEmpty) {
-      return const <List<ScriptToken>>[];
-    }
-    final paragraphs = <List<ScriptToken>>[];
-    var currentParagraphIndex = widget.tokens.first.paragraphIndex;
-    var currentList = <ScriptToken>[];
-
-    for (final token in widget.tokens) {
-      if (token.paragraphIndex != currentParagraphIndex) {
-        paragraphs.add(currentList);
-        currentList = <ScriptToken>[];
-        currentParagraphIndex = token.paragraphIndex;
-      }
-      currentList.add(token);
-    }
-    if (currentList.isNotEmpty) {
-      paragraphs.add(currentList);
-    }
-    return paragraphs;
-  }
-
   @override
   Widget build(BuildContext context) {
-    final paragraphs = _groupByParagraph();
     final topPadding = math.max(12.0, _guideTop - 2.0);
     final bottomPadding =
         math.max(48.0, widget.height - _guideTop - _guideHeight);
@@ -458,7 +585,7 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
 
                 return Stack(
                   children: [
-                    // Minimal edge reading-line markers with zero tinted fill behind text.
+                    // Subtle neutral edge reading-line markers (no brown/peach fill behind text).
                     Positioned(
                       top: _guideTop,
                       left: 0,
@@ -469,22 +596,22 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Container(
-                              width: 3.5,
-                              height: _guideHeight * 0.56,
+                              width: 3.0,
+                              height: _guideHeight * 0.50,
                               decoration: BoxDecoration(
-                                color: AppTheme.accentPeach.withValues(alpha: 0.85),
+                                color: Colors.white.withValues(alpha: 0.30),
                                 borderRadius: const BorderRadius.horizontal(
-                                  right: Radius.circular(3.5),
+                                  right: Radius.circular(3.0),
                                 ),
                               ),
                             ),
                             Container(
-                              width: 3.5,
-                              height: _guideHeight * 0.56,
+                              width: 3.0,
+                              height: _guideHeight * 0.50,
                               decoration: BoxDecoration(
-                                color: AppTheme.accentPeach.withValues(alpha: 0.85),
+                                color: Colors.white.withValues(alpha: 0.30),
                                 borderRadius: const BorderRadius.horizontal(
-                                  left: Radius.circular(3.5),
+                                  left: Radius.circular(3.0),
                                 ),
                               ),
                             ),
@@ -539,25 +666,24 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
                                 controller: widget.scrollController,
                                 physics: const ClampingScrollPhysics(),
                                 padding: EdgeInsets.fromLTRB(
-                                  16,
+                                  18,
                                   topPadding,
-                                  16,
+                                  18,
                                   bottomPadding,
                                 ),
                                 child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
                                   children: [
-                                    for (var p = 0; p < paragraphs.length; p++) ...[
-                                      Wrap(
-                                        spacing: widget.fontSize * 0.14,
-                                        runSpacing: widget.fontSize * 0.22,
-                                        children: [
-                                          for (final token in paragraphs[p])
-                                            _buildWordChip(token),
-                                        ],
+                                    for (var p = 0;
+                                        p < _paragraphs.length;
+                                        p++) ...[
+                                      _buildParagraphRichText(
+                                        p,
+                                        _paragraphs[p],
                                       ),
-                                      if (p < paragraphs.length - 1)
-                                        SizedBox(height: widget.fontSize * 0.75),
+                                      if (p < _paragraphs.length - 1)
+                                        SizedBox(height: widget.fontSize * 0.72),
                                     ],
                                   ],
                                 ),
@@ -626,52 +752,61 @@ class TeleprompterOverlayState extends State<TeleprompterOverlay>
     );
   }
 
-  Widget _buildWordChip(ScriptToken token) {
-    final isSpoken = token.index < widget.activeWordIndex;
-    final isActive = token.index == widget.activeWordIndex;
+  Widget _buildParagraphRichText(int paragraphIdx, List<ScriptToken> tokens) {
+    final spokenColor = Colors.white.withValues(alpha: 0.38);
+    final unspokenColor = Colors.white.withValues(alpha: 0.98);
 
-    final Color textColor;
-    final FontWeight fontWeight;
+    // Strictly identical font metrics across every span — only `color` varies
+    // so zero horizontal or vertical layout shift can occur while speaking.
+    final baseStyle = TextStyle(
+      fontSize: widget.fontSize,
+      fontWeight: FontWeight.w600,
+      height: 1.38,
+      letterSpacing: 0.0,
+      wordSpacing: 0.0,
+      color: unspokenColor,
+      shadows: [
+        Shadow(
+          color: Colors.black.withValues(alpha: 0.90),
+          blurRadius: 6,
+          offset: const Offset(0, 1.5),
+        ),
+        Shadow(
+          color: Colors.black.withValues(alpha: 0.55),
+          blurRadius: 12,
+          offset: const Offset(0, 2),
+        ),
+      ],
+    );
 
-    if (isActive) {
-      textColor = AppTheme.accentPeach;
-      fontWeight = FontWeight.w700;
-    } else if (isSpoken) {
-      textColor = Colors.white.withValues(alpha: 0.42);
-      fontWeight = FontWeight.w600;
-    } else {
-      textColor = Colors.white.withValues(alpha: 0.98);
-      fontWeight = FontWeight.w600;
+    final children = <InlineSpan>[];
+    for (var i = 0; i < tokens.length; i++) {
+      final token = tokens[i];
+      final isSpoken = token.index < widget.activeWordIndex;
+      children.add(
+        TextSpan(
+          text: token.displayText,
+          style: isSpoken ? TextStyle(color: spokenColor) : null,
+          recognizer: _tapRecognizers[token.index],
+        ),
+      );
+      if (i < tokens.length - 1) {
+        children.add(
+          TextSpan(
+            text: ' ',
+            style: isSpoken ? TextStyle(color: spokenColor) : null,
+          ),
+        );
+      }
     }
 
-    return GestureDetector(
-      key: _wordKeys[token.index],
-      behavior: HitTestBehavior.opaque,
-      onTap: () => widget.onWordTap(token.index),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-        child: Text(
-          token.displayText,
-          style: TextStyle(
-            fontSize: widget.fontSize,
-            height: 1.32,
-            color: textColor,
-            fontWeight: fontWeight,
-            shadows: [
-              Shadow(
-                color: Colors.black.withValues(alpha: 0.90),
-                blurRadius: 6,
-                offset: const Offset(0, 1.5),
-              ),
-              Shadow(
-                color: Colors.black.withValues(alpha: 0.55),
-                blurRadius: 12,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-        ),
+    return Text.rich(
+      TextSpan(
+        style: baseStyle,
+        children: children,
       ),
+      key: _paragraphKeys[paragraphIdx],
+      textAlign: TextAlign.left,
     );
   }
 }

@@ -63,6 +63,7 @@ class AudioDeviceInfo(BaseModel):
 class ContextProfile(BaseModel):
     id: str = Field(default_factory=lambda: new_id("profile"))
     name: str = "Default Interview Profile"
+    personal_context: str = ""
     resume_text: str = ""
     jd_text: str = ""
     talking_points: str = ""
@@ -75,6 +76,7 @@ class ContextProfile(BaseModel):
 class ContextProfileCreate(BaseModel):
     id: Optional[str] = None
     name: str = "Untitled Profile"
+    personal_context: str = ""
     resume_text: str = ""
     jd_text: str = ""
     talking_points: str = ""

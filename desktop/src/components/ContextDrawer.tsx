@@ -17,6 +17,7 @@ export function ContextDrawer({ open, onClose, onUpdated, onNotify }: ContextDra
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
   const [name, setName] = useState('Default Interview Profile');
   const [tone, setTone] = useState<Tone>('technical');
+  const [personalContext, setPersonalContext] = useState('');
   const [resumeText, setResumeText] = useState('');
   const [jdText, setJdText] = useState('');
   const [talkingPoints, setTalkingPoints] = useState('');
@@ -35,6 +36,7 @@ export function ContextDrawer({ open, onClose, onUpdated, onNotify }: ContextDra
     setEditingId(p.id);
     setName(p.name);
     setTone(p.tone);
+    setPersonalContext(p.personal_context ?? '');
     setResumeText(p.resume_text);
     setJdText(p.jd_text);
     setTalkingPoints(p.talking_points);
@@ -69,6 +71,7 @@ export function ContextDrawer({ open, onClose, onUpdated, onNotify }: ContextDra
       await api.saveProfile({
         id: editingId,
         name: name.trim() || 'Interview Profile',
+        personal_context: personalContext,
         resume_text: resumeText,
         jd_text: jdText,
         talking_points: talkingPoints,
@@ -89,6 +92,7 @@ export function ContextDrawer({ open, onClose, onUpdated, onNotify }: ContextDra
     setEditingId(undefined);
     setName('New Role Profile');
     setTone('technical');
+    setPersonalContext('');
     setResumeText('');
     setJdText('');
     setTalkingPoints('');
@@ -206,6 +210,19 @@ export function ContextDrawer({ open, onClose, onUpdated, onNotify }: ContextDra
                 </button>
               ))}
             </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-bold text-[#F7F3EE]">
+              Personal / Background Context
+            </label>
+            <textarea
+              rows={3}
+              value={personalContext}
+              onChange={(e) => setPersonalContext(e.target.value)}
+              className="cuevo-input resize-y text-xs leading-relaxed"
+              placeholder="Your seniority, core specialties, industries, and communication preferences..."
+            />
           </div>
 
           {/* Resume */}

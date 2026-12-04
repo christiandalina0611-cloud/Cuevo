@@ -171,4 +171,48 @@ void main() {
       expect(engine.currentIndex, 5);
     });
   });
+
+  group('VoiceScrollEngine lookahead & adaptive pace prediction', () {
+    test('uses default lookahead window of 12 and locks unique live partial prefixes', () {
+      final engine = VoiceScrollEngine(
+        'First we design the core pipeline then we measure throughput latency carefully while scaling architecture across regions.',
+      );
+      expect(engine.lookaheadWindow, 12);
+
+      // Unique partial prefix ("pipel") locks distinctive word ("pipeline") early
+      engine.processRecognizedText('first we design the core pipel');
+      expect(engine.currentIndex, 6);
+
+      // Expanded lookahead recovers across 9 skipped words onto strong content word ("architecture")
+      engine.processRecognizedText('first we design the core pipeline archit');
+      expect(engine.currentIndex, 15);
+    });
+
+    test('predicts subtle cadence lead during active fast speech and freezes on silence', () {
+      var clock = DateTime(2026, 1, 1, 12, 0, 0);
+      final engine = VoiceScrollEngine(
+        'Alpha bravo charlie delta echo foxtrot golf hotel india juliet.',
+        clock: () => clock,
+      );
+
+      engine.processRecognizedText('alpha bravo');
+      clock = clock.add(const Duration(milliseconds: 250));
+      engine.processRecognizedText('alpha bravo charlie');
+      clock = clock.add(const Duration(milliseconds: 250));
+      engine.processRecognizedText('alpha bravo charlie delta');
+
+      expect(engine.currentIndex, 4);
+      expect(engine.estimatedWordsPerSecond, greaterThan(1.5));
+
+      // After 200ms while speaking, subtle prediction leads currentIndex without overshoot
+      clock = clock.add(const Duration(milliseconds: 200));
+      final predicted = engine.computePredictedPosition();
+      expect(predicted, greaterThan(4.0));
+      expect(predicted, lessThanOrEqualTo(5.8));
+
+      // After 750ms without speech activity, prediction stops immediately
+      clock = clock.add(const Duration(milliseconds: 600));
+      expect(engine.computePredictedPosition(), 4.0);
+    });
+  });
 }

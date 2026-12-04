@@ -23,7 +23,7 @@ datas += collect_data_files("faster_whisper")
 datas += collect_data_files("certifi")
 
 binaries = []
-for pkg in ("ctranslate2", "onnxruntime", "av"):
+for pkg in ("ctranslate2", "onnxruntime", "av", "pyvirtualcam"):
     try:
         binaries += collect_dynamic_libs(pkg)
     except Exception:
@@ -52,9 +52,12 @@ hiddenimports = (
         "google.genai",
         "openai",
         "pypdf",
+        "psutil",
+        "pyvirtualcam",
         "qrcode",
         "PIL",
         "PIL.Image",
+        "PIL.ImageOps",
         "PIL._tkinter_finder",
     ]
 )

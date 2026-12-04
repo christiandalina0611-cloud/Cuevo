@@ -85,6 +85,10 @@ def build_messages(
     ]
 
     if profile:
+        if profile.personal_context.strip():
+            system_parts.append(
+                f"CANDIDATE BACKGROUND / PERSONAL CONTEXT:\n{_clip(profile.personal_context, 2500)}"
+            )
         if profile.resume_text.strip():
             system_parts.append(f"CANDIDATE RESUME:\n{_clip(profile.resume_text, 4500)}")
         if profile.jd_text.strip():

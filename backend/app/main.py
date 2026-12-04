@@ -7,19 +7,22 @@ import json
 import logging
 import os
 from pathlib import Path
+import time
 from typing import Any, Optional
 
 from fastapi import (
+    Body,
     FastAPI,
     File,
     HTTPException,
     Query,
+    Response,
     UploadFile,
     WebSocket,
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.audio.capture import AudioCaptureManager
@@ -32,11 +35,14 @@ from app.models import (
     AnswerAction,
     AnswerFormat,
     AnswerTriggerRequest,
+    AppSettings,
     AppSettingsUpdate,
     AudioDeviceInfo,
     AudioStartRequest,
+    ContextProfile,
     ContextProfileCreate,
     HotkeyRMode,
+    LLMProvider,
     ManualTranscriptRequest,
     STTProvider,
     ScriptItemCreate,
@@ -52,6 +58,7 @@ from app.stt.deepgram_engine import DeepgramEngine
 from app.stt.whisper_engine import FasterWhisperEngine
 from app.sync.hub import SyncHub
 from app.sync.pairing import PairingManager
+from app.webcam.bridge import WebcamBridge
 
 logger = logging.getLogger(__name__)
 
@@ -63,15 +70,17 @@ class CuevoService:
         port: int = 8765,
         llm_generator: Optional[LLMGenerator] = None,
         audio_manager: Optional[AudioCaptureManager] = None,
+        webcam_bridge: Optional[WebcamBridge] = None,
     ) -> None:
         base_dir = data_dir or DEFAULT_DATA_DIR
         self.db = Database(base_dir / "cuevo.db")
         self.settings_store = SettingsStore(base_dir / "settings.json")
-        self.pairing = PairingManager(port=port)
+        self.pairing = PairingManager(port=port, data_dir=base_dir)
         self.hub = SyncHub()
         self.audio = audio_manager or AudioCaptureManager()
         self.llm = llm_generator or LLMGenerator()
         self.hotkeys = HotkeyManager()
+        self.webcam = webcam_bridge or WebcamBridge()
 
         self._stt: Optional[STTEngine] = None
         self._auto_vad_detector = EnergyVAD(silence_hangover_sec=1.35)
@@ -105,6 +114,7 @@ class CuevoService:
 
     async def shutdown(self) -> None:
         self.hotkeys.stop()
+        self.webcam.stop()
         await self.stop_listening()
         if self._answer_task and not self._answer_task.done():
             self._answer_task.cancel()
@@ -135,6 +145,7 @@ class CuevoService:
             "mobile_count": self.hub.mobile_count,
             "mode": self._mode,
             "active_profile_id": active_profile.id if active_profile else None,
+            "active_profile_name": active_profile.name if active_profile else None,
             "active_tone": active_profile.tone.value if active_profile else Tone.TECHNICAL.value,
             "transcript": list(self._transcript_history[-40:]),
             "interim_transcript": self._interim_transcript,
@@ -150,6 +161,7 @@ class CuevoService:
                 else None
             ),
             "active_script": self._active_script,
+            "webcam": self.webcam.get_status(),
         }
 
     async def broadcast_status(self) -> None:
@@ -228,7 +240,12 @@ class CuevoService:
             self._auto_vad_pending = False
 
     async def _on_stt_transcript(self, event: TranscriptEvent) -> None:
-        await self.ingest_transcript(event.text, is_final=event.is_final, event_id=event.id, timestamp=event.timestamp)
+        await self.ingest_transcript(
+            event.text,
+            is_final=event.is_final,
+            event_id=event.id,
+            timestamp=event.timestamp,
+        )
 
     async def ingest_transcript(
         self,
@@ -254,13 +271,13 @@ class CuevoService:
         else:
             self._interim_transcript = item
 
-        await self.hub.broadcast_desktop({"type": "transcript", "item": item})
+        await self.hub.broadcast_all({"type": "transcript", "item": item})
         return item
 
     async def clear_transcript(self) -> None:
         self._transcript_history.clear()
         self._interim_transcript = None
-        await self.hub.broadcast_desktop({"type": "transcript_clear"})
+        await self.hub.broadcast_all({"type": "transcript_clear"})
 
     async def handle_hotkey_r(self) -> None:
         mode = self.settings_store.get().hotkey_r_mode
@@ -284,6 +301,83 @@ class CuevoService:
         self._active_question = ""
         self._active_answer = ""
         await self.hub.broadcast_all({"type": "answer_clear"})
+
+    async def sync_mobile_profile(self, payload: dict[str, Any]) -> ContextProfile:
+        target_role = str(payload.get("target_role") or payload.get("name") or "").strip()
+        profile_name = target_role or "Phone Profile"
+        personal_context = str(payload.get("personal_context") or "")
+        resume_text = str(payload.get("resume_text") or "")
+        jd_text = str(payload.get("jd_text") or target_role or "")
+        talking_points = str(
+            payload.get("extra_notes") or payload.get("talking_points") or ""
+        )
+
+        raw_tone = str(payload.get("tone") or "technical").strip()
+        try:
+            tone = Tone(raw_tone)
+        except ValueError:
+            tone = Tone.TECHNICAL
+
+        raw_fmt = payload.get("default_answer_format")
+        if raw_fmt:
+            try:
+                fmt = AnswerFormat(str(raw_fmt))
+                self._active_answer_format = fmt
+                self.settings_store.update(
+                    AppSettingsUpdate(default_answer_format=fmt)
+                )
+            except ValueError:
+                pass
+
+        saved = self.db.upsert_profile(
+            ContextProfileCreate(
+                id="mobile-synced-profile",
+                name=profile_name,
+                personal_context=personal_context,
+                resume_text=resume_text,
+                jd_text=jd_text,
+                talking_points=talking_points,
+                tone=tone,
+                is_active=True,
+            )
+        )
+        await self.broadcast_status()
+        return saved
+
+    async def sync_mobile_settings(self, payload: dict[str, Any]) -> AppSettings:
+        updates: dict[str, Any] = {}
+        if payload.get("llm_provider"):
+            try:
+                updates["llm_provider"] = LLMProvider(str(payload["llm_provider"]))
+            except ValueError:
+                pass
+        if payload.get("stt_provider"):
+            try:
+                updates["stt_provider"] = STTProvider(str(payload["stt_provider"]))
+            except ValueError:
+                pass
+        if payload.get("default_answer_format"):
+            try:
+                fmt = AnswerFormat(str(payload["default_answer_format"]))
+                updates["default_answer_format"] = fmt
+                self._active_answer_format = fmt
+            except ValueError:
+                pass
+
+        for text_key in ("gemini_model", "openai_base_url", "openai_model"):
+            if text_key in payload and payload[text_key] is not None:
+                val = str(payload[text_key]).strip()
+                if text_key == "openai_base_url" or val:
+                    updates[text_key] = val
+
+        for secret_key in ("gemini_api_key", "openai_api_key", "deepgram_api_key"):
+            raw_val = payload.get(secret_key)
+            if isinstance(raw_val, str) and raw_val.strip():
+                updates[secret_key] = raw_val.strip()
+
+        saved = self.settings_store.update(AppSettingsUpdate(**updates))
+        await self.broadcast_status()
+        return saved
 
     async def trigger_answer(
         self,
@@ -500,12 +594,69 @@ def create_app(service: Optional[CuevoService] = None) -> FastAPI:
     # --- Pairing ---
 
     @app.get("/api/pairing")
-    async def get_pairing() -> dict[str, Any]:
-        return cuevo.pairing.get_pairing_info()
+    async def get_pairing(host: Optional[str] = Query(default=None)) -> dict[str, Any]:
+        return cuevo.pairing.get_pairing_info(host_override=host)
+
+    @app.post("/api/pairing/host")
+    async def set_pairing_host(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        return cuevo.pairing.set_preferred_host(payload.get("host"))
 
     @app.post("/api/pairing/rotate")
     async def rotate_pairing_pin() -> dict[str, Any]:
         return cuevo.pairing.rotate_pin()
+
+    @app.post("/api/pairing/verify")
+    async def verify_pairing(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        ok, reason = cuevo.pairing.verify_credentials(
+            pin=payload.get("pin"),
+            token=payload.get("token"),
+        )
+        if not ok:
+            raise HTTPException(status_code=401, detail=reason)
+        return {
+            "ok": True,
+            "reason": reason,
+            "service": "cuevo",
+            "port": cuevo.pairing.port,
+        }
+
+    # --- Webcam Bridge ---
+
+    @app.get("/api/webcam/status")
+    async def get_webcam_status() -> dict[str, Any]:
+        return cuevo.webcam.get_status()
+
+    @app.post("/api/webcam/config")
+    async def configure_webcam(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        if "rotation" in payload or "mirror" in payload:
+            cuevo.webcam.set_transform(
+                rotation=payload.get("rotation"),
+                mirror=payload.get("mirror"),
+            )
+        if "virtual_cam_enabled" in payload:
+            cuevo.webcam.set_virtual_cam_enabled(bool(payload["virtual_cam_enabled"]))
+        st = cuevo.webcam.get_status()
+        await cuevo.hub.broadcast_desktop({"type": "webcam_status", "data": st})
+        return st
+
+    @app.get("/api/webcam/snapshot")
+    async def webcam_snapshot() -> Response:
+        jpg = cuevo.webcam.get_latest_jpeg()
+        if not jpg:
+            raise HTTPException(status_code=404, detail="No camera frame received yet")
+        return Response(
+            content=jpg,
+            media_type="image/jpeg",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/webcam/stream")
+    async def webcam_mjpeg_stream() -> StreamingResponse:
+        return StreamingResponse(
+            cuevo.webcam.mjpeg_stream(),
+            media_type="multipart/x-mixed-replace; boundary=frame",
+            headers={"Cache-Control": "no-store"},
+        )
 
     # --- Audio & Transcript ---
 
@@ -723,12 +874,12 @@ def create_app(service: Optional[CuevoService] = None) -> FastAPI:
         pin: Optional[str] = Query(default=None),
         token: Optional[str] = Query(default=None),
     ) -> None:
+        await ws.accept()
         issued_token = cuevo.pairing.verify_and_issue_token(pin=pin, token=token)
         if not issued_token:
             await ws.close(code=4001, reason="Invalid or expired pairing PIN")
             return
 
-        await ws.accept()
         await cuevo.hub.register_mobile(ws)
 
         status_data = cuevo.get_status()
@@ -738,6 +889,10 @@ def create_app(service: Optional[CuevoService] = None) -> FastAPI:
                 "device_token": issued_token,
                 "host": cuevo.pairing.get_pairing_info()["host"],
                 "mode": cuevo._mode,
+                "listening": status_data["listening"],
+                "answer_format": status_data["answer_format"],
+                "active_profile_name": status_data["active_profile_name"],
+                "transcript": status_data["transcript"][-20:],
                 "active_answer": status_data["active_answer"],
                 "active_script": status_data["active_script"],
             }
@@ -757,8 +912,62 @@ def create_app(service: Optional[CuevoService] = None) -> FastAPI:
                     msg = json.loads(raw)
                 except json.JSONDecodeError:
                     continue
-                if msg.get("type") == "ping":
+                msg_type = msg.get("type")
+                if msg_type == "ping":
                     await ws.send_json({"type": "pong"})
+                elif msg_type == "sync_profile":
+                    saved = await cuevo.sync_mobile_profile(msg)
+                    await ws.send_json(
+                        {
+                            "type": "profile_synced",
+                            "profile_id": saved.id,
+                            "name": saved.name,
+                        }
+                    )
+                elif msg_type == "sync_settings":
+                    await cuevo.sync_mobile_settings(msg)
+                    await ws.send_json({"type": "settings_synced"})
+                elif msg_type in ("generate", "condense", "expand"):
+                    fmt_val = msg.get("format")
+                    fmt = None
+                    if fmt_val:
+                        try:
+                            fmt = AnswerFormat(str(fmt_val))
+                        except ValueError:
+                            fmt = None
+                    action = AnswerAction(msg_type)
+                    await cuevo.trigger_answer(
+                        action,
+                        answer_format=fmt,
+                        question_override=msg.get("question"),
+                    )
+                elif msg_type == "clear":
+                    await cuevo.clear_answer()
+                elif msg_type == "set_format":
+                    fmt_val = msg.get("format")
+                    if fmt_val:
+                        try:
+                            fmt = AnswerFormat(str(fmt_val))
+                            cuevo._active_answer_format = fmt
+                            cuevo.settings_store.update(
+                                AppSettingsUpdate(default_answer_format=fmt)
+                            )
+                            await cuevo.broadcast_status()
+                        except ValueError:
+                            pass
+                elif msg_type == "start_audio":
+                    try:
+                        await cuevo.start_listening()
+                    except HTTPException as exc:
+                        await ws.send_json(
+                            {
+                                "type": "notice",
+                                "level": "warning",
+                                "message": exc.detail,
+                            }
+                        )
+                elif msg_type == "stop_audio":
+                    await cuevo.stop_listening()
         except WebSocketDisconnect:
             pass
         finally:
@@ -770,6 +979,57 @@ def create_app(service: Optional[CuevoService] = None) -> FastAPI:
                     "mobile_count": cuevo.hub.mobile_count,
                 }
             )
+
+    @app.websocket("/ws/video")
+    async def ws_video(
+        ws: WebSocket,
+        pin: Optional[str] = Query(default=None),
+        token: Optional[str] = Query(default=None),
+    ) -> None:
+        await ws.accept()
+        issued_token = cuevo.pairing.verify_and_issue_token(pin=pin, token=token)
+        if not issued_token:
+            await ws.close(code=4001, reason="Invalid or expired pairing PIN")
+            return
+
+        last_broadcast = 0.0
+        was_streaming = False
+
+        try:
+            while True:
+                event = await ws.receive()
+                if event["type"] == "websocket.disconnect":
+                    break
+                if event.get("bytes"):
+                    cuevo.webcam.ingest_frame(event["bytes"])
+                    now = time.monotonic()
+                    if not was_streaming or (now - last_broadcast) >= 2.0:
+                        was_streaming = True
+                        last_broadcast = now
+                        await cuevo.hub.broadcast_desktop(
+                            {"type": "webcam_status", "data": cuevo.webcam.get_status()}
+                        )
+                elif event.get("text"):
+                    try:
+                        msg = json.loads(event["text"])
+                    except json.JSONDecodeError:
+                        continue
+                    msg_type = msg.get("type")
+                    if msg_type == "ping":
+                        await ws.send_json({"type": "pong"})
+                    elif msg_type == "video_config":
+                        st = cuevo.webcam.set_transform(
+                            rotation=msg.get("rotation"),
+                            mirror=msg.get("mirror"),
+                        )
+                        await cuevo.hub.broadcast_desktop(
+                            {"type": "webcam_status", "data": st}
+                        )
+        except WebSocketDisconnect:
+            pass
+        finally:
+            st = cuevo.webcam.mark_disconnected()
+            await cuevo.hub.broadcast_desktop({"type": "webcam_status", "data": st})
 
     # --- Optional Built Desktop SPA Static Serving ---
     desktop_dist = get_desktop_dist_dir()

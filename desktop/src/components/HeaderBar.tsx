@@ -1,12 +1,25 @@
-import { FileText, History, Mic, Settings2, Smartphone, Sparkles } from 'lucide-react';
+import { useState } from 'react';
+import {
+  Camera,
+  ChevronDown,
+  FileText,
+  History,
+  Mic,
+  QrCode,
+  Settings2,
+  Smartphone,
+  Sparkles,
+} from 'lucide-react';
+import type { WebcamStatus } from '../types';
 
-export type DesktopTab = 'interview' | 'studio' | 'history';
+export type DesktopTab = 'hub' | 'interview' | 'studio' | 'history';
 
 interface HeaderBarProps {
   activeTab: DesktopTab;
   onTabChange: (tab: DesktopTab) => void;
   connected: boolean;
   mobileCount: number;
+  webcamStatus: WebcamStatus | null;
   activeToneLabel: string;
   onOpenPairing: () => void;
   onOpenContext: () => void;
@@ -18,16 +31,25 @@ export function HeaderBar({
   onTabChange,
   connected,
   mobileCount,
+  webcamStatus,
   activeToneLabel,
   onOpenPairing,
   onOpenContext,
   onOpenSettings,
 }: HeaderBarProps) {
+  const [toolsOpen, setToolsOpen] = useState(false);
+
+  const isStreaming = Boolean(webcamStatus?.streaming);
+
   return (
-    <header className="sticky top-0 z-20 border-b border-white/[0.08] bg-[#141214]/90 backdrop-blur-md">
+    <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#141214]/90 backdrop-blur-md">
       <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-        {/* Brand matching VoicePrompter ScriptLibraryScreen */}
-        <div className="flex items-center gap-3">
+        {/* Brand */}
+        <button
+          type="button"
+          onClick={() => onTabChange('hub')}
+          className="flex items-center gap-3 text-left"
+        >
           <div className="flex h-[38px] w-[38px] items-center justify-center rounded-[12px] border border-[#F7B28B]/30 bg-[#F7B28B]/15">
             <Mic className="h-5 w-5 text-[#F7B28B]" />
           </div>
@@ -46,37 +68,31 @@ export function HeaderBar({
                   connected ? 'bg-[#A7D7C5]' : 'bg-[#F26B6B]'
                 }`}
               />
-              {connected ? 'Copilot hub ready' : 'Reconnecting to backend...'}
+              {connected ? 'Hub ready in background' : 'Reconnecting to backend...'}
             </p>
           </div>
-        </div>
+        </button>
 
-        {/* Segmented Mode Switcher matching VoicePrompter ScrollMode bar */}
+        {/* Minimal Primary Pill Bar */}
         <nav
           aria-label="Workspace mode"
           className="flex items-center rounded-full border border-white/[0.08] bg-[#1E1B1E] p-1"
         >
           <TabPill
+            active={activeTab === 'hub'}
+            onClick={() => onTabChange('hub')}
+            icon={<QrCode className="h-3.5 w-3.5" />}
+            label="QR & Webcam"
+          />
+          <TabPill
             active={activeTab === 'interview'}
             onClick={() => onTabChange('interview')}
             icon={<Sparkles className="h-3.5 w-3.5" />}
-            label="Interview"
-          />
-          <TabPill
-            active={activeTab === 'studio'}
-            onClick={() => onTabChange('studio')}
-            icon={<FileText className="h-3.5 w-3.5" />}
-            label="Studio Script"
-          />
-          <TabPill
-            active={activeTab === 'history'}
-            onClick={() => onTabChange('history')}
-            icon={<History className="h-3.5 w-3.5" />}
-            label="History"
+            label="Monitor"
           />
         </nav>
 
-        {/* Status & Drawer Controls */}
+        {/* Compact Status & Tools Menu */}
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -93,18 +109,73 @@ export function HeaderBar({
               }`}
             />
             <Smartphone className="h-3.5 w-3.5 text-[#A99FA6]" />
-            <span>
-              {mobileCount > 0 ? `${mobileCount} Phone Paired` : 'Pair Phone'}
-            </span>
+            <span>{mobileCount > 0 ? `${mobileCount} Phone` : 'Pair QR'}</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onOpenContext}
-            className="rounded-full border border-white/[0.08] bg-[#282328] px-3.5 py-2 text-xs font-semibold text-[#F7F3EE] transition-colors hover:border-[#F7B28B]/40"
-          >
-            Resume & JD
-          </button>
+          {isStreaming && (
+            <button
+              type="button"
+              onClick={() => onTabChange('hub')}
+              className="hidden sm:flex items-center gap-1.5 rounded-full border border-[#C8B6FF]/35 bg-[#C8B6FF]/10 px-3 py-2 text-xs font-semibold text-[#C8B6FF]"
+            >
+              <Camera className="h-3.5 w-3.5" />
+              <span>{webcamStatus?.virtual_cam_active ? 'Virtual Cam Live' : 'Cam Live'}</span>
+            </button>
+          )}
+
+          {/* Tucked Tools Menu */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setToolsOpen((v) => !v)}
+              className="flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#282328] px-3.5 py-2 text-xs font-semibold text-[#F7F3EE] hover:border-[#F7B28B]/40"
+            >
+              <span>Tools</span>
+              <ChevronDown className="h-3.5 w-3.5 text-[#A99FA6]" />
+            </button>
+            {toolsOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => setToolsOpen(false)}
+                />
+                <div className="absolute right-0 z-40 mt-2 w-52 rounded-[18px] border border-white/[0.10] bg-[#1E1B1E] p-1.5 shadow-xl">
+                  <MenuButton
+                    icon={<FileText className="h-3.5 w-3.5 text-[#F7B28B]" />}
+                    label="Studio Scripts"
+                    onClick={() => {
+                      setToolsOpen(false);
+                      onTabChange('studio');
+                    }}
+                  />
+                  <MenuButton
+                    icon={<History className="h-3.5 w-3.5 text-[#A7D7C5]" />}
+                    label="Session History"
+                    onClick={() => {
+                      setToolsOpen(false);
+                      onTabChange('history');
+                    }}
+                  />
+                  <MenuButton
+                    icon={<Sparkles className="h-3.5 w-3.5 text-[#C8B6FF]" />}
+                    label="Resume & Context"
+                    onClick={() => {
+                      setToolsOpen(false);
+                      onOpenContext();
+                    }}
+                  />
+                  <MenuButton
+                    icon={<Settings2 className="h-3.5 w-3.5 text-[#A99FA6]" />}
+                    label="Audio, Hotkeys & Cam"
+                    onClick={() => {
+                      setToolsOpen(false);
+                      onOpenSettings();
+                    }}
+                  />
+                </div>
+              </>
+            )}
+          </div>
 
           <button
             type="button"
@@ -117,6 +188,27 @@ export function HeaderBar({
         </div>
       </div>
     </header>
+  );
+}
+
+function MenuButton({
+  icon,
+  label,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex w-full items-center gap-2.5 rounded-[12px] px-3 py-2 text-left text-xs font-semibold text-[#F7F3EE] hover:bg-[#282328]"
+    >
+      {icon}
+      <span>{label}</span>
+    </button>
   );
 }
 

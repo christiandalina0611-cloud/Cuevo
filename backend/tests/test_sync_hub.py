@@ -90,6 +90,68 @@ def test_pairing_and_websocket_sync_fanout(tmp_path: Path):
                 # Markdown bold stripped for VoiceScrollEngine
                 assert "**" not in final_ev["teleprompter_text"]
 
+                # Sync profile & AI settings directly from mobile over WS
+                mobile_ws.send_json(
+                    {
+                        "type": "sync_profile",
+                        "target_role": "Principal Systems Engineer",
+                        "personal_context": "12 years distributed systems experience",
+                        "resume_text": "Built global replication engine",
+                        "extra_notes": "Emphasize P99 improvements",
+                        "tone": "conversational",
+                        "default_answer_format": "natural_flow",
+                    }
+                )
+                prof_ack = None
+                for _ in range(5):
+                    ev = mobile_ws.receive_json()
+                    if ev["type"] == "profile_synced":
+                        prof_ack = ev
+                        break
+                assert prof_ack is not None
+                assert prof_ack["name"] == "Principal Systems Engineer"
+
+                active_profile = service.db.get_active_profile()
+                assert active_profile is not None
+                assert "12 years distributed systems" in active_profile.personal_context
+                assert "Built global replication engine" in active_profile.resume_text
+
+                mobile_ws.send_json(
+                    {
+                        "type": "sync_settings",
+                        "llm_provider": "gemini",
+                        "gemini_model": "gemini-2.5-flash-lite",
+                    }
+                )
+                set_ack = None
+                for _ in range(5):
+                    ev = mobile_ws.receive_json()
+                    if ev["type"] == "settings_synced":
+                        set_ack = ev
+                        break
+                assert set_ack is not None
+                assert service.settings_store.get().gemini_model == "gemini-2.5-flash-lite"
+
+                # Interviewer transcript broadcast reaches mobile client too
+                tr_resp = client.post(
+                    "/api/transcript/manual",
+                    json={"text": "Tell me about replication tradeoffs.", "is_final": True},
+                )
+                assert tr_resp.status_code == 200
+                tr_ev = mobile_ws.receive_json()
+                assert tr_ev["type"] == "transcript"
+                assert "replication tradeoffs" in tr_ev["item"]["text"]
+
+                # Trigger answer directly from mobile phone over WS
+                mobile_ws.send_json({"type": "generate", "format": "cue_cards"})
+                mobile_gen_events = []
+                for _ in range(10):
+                    ev = mobile_ws.receive_json()
+                    mobile_gen_events.append(ev)
+                    if ev["type"] == "answer_done":
+                        break
+                assert mobile_gen_events[-1]["type"] == "answer_done"
+
                 # Push Studio Script to phone
                 push_resp = client.post(
                     "/api/scripts/push",
